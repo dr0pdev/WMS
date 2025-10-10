@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -30,8 +30,38 @@ const navigation = [
 ];
 
 export function Sidebar({ className }: SidebarProps) {
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(false);
+  const [backendOk, setBackendOk] = useState<boolean | null>(null);
+  const [lastChecked, setLastChecked] = useState<string | null>(null);
   const pathname = usePathname();
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    const checkHealth = async () => {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (!isCancelled) {
+          setBackendOk(res.ok && json?.ok === true);
+          setLastChecked(new Date().toLocaleTimeString());
+        }
+      } catch (e) {
+        if (!isCancelled) {
+          setBackendOk(false);
+          setLastChecked(new Date().toLocaleTimeString());
+        }
+      }
+    };
+
+    // Initial check and interval
+    checkHealth();
+    const id = setInterval(checkHealth, 15000); // every 15s
+    return () => {
+      isCancelled = true;
+      clearInterval(id);
+    };
+  }, []);
 
   return (
     <>
@@ -57,9 +87,9 @@ export function Sidebar({ className }: SidebarProps) {
           {/* Logo/Title */}
           <div className="mb-8">
             <h1 className="text-2xl font-bold text-foreground">WMS</h1>
-            <p className="text-sm text-muted-foreground">
-              Warehouse Management
-            </p>
+            {/* <p className="text-sm text-muted-foreground">
+              Warehouse Management System
+            </p> */}
           </div>
 
           {/* Navigation */}
@@ -87,7 +117,25 @@ export function Sidebar({ className }: SidebarProps) {
           </nav>
 
           {/* Footer */}
-          <div className="py-4 border-t">
+          <div className="py-4 border-t space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">Backend</span>
+              <div className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-block h-2.5 w-2.5 rounded-full",
+                    backendOk === null && "bg-muted",
+                    backendOk === true && "bg-green-500",
+                    backendOk === false && "bg-red-500",
+                  )}
+                  aria-label={backendOk === true ? "Online" : backendOk === false ? "Offline" : "Checking"}
+                />
+                <span className="text-muted-foreground">
+                  {backendOk === null ? "Checking..." : backendOk ? "Online" : "Offline"}
+                  {lastChecked ? ` · ${lastChecked}` : ""}
+                </span>
+              </div>
+            </div>
             <p className="text-xs text-muted-foreground text-center">
               © 2025 WMS System
             </p>
