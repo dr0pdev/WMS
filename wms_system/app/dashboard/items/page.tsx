@@ -1,12 +1,67 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AddItemModal } from "@/components/add-item-modal";
+import { ItemsTable } from "@/components/items-table";
+import { createClient } from "@/lib/supabase/client";
+import { Package } from "lucide-react";
+
+type Item = {
+  part_number: string;
+  description: string;
+  uom: string;
+  quantity: number;
+  item_groups: {
+    name: string;
+  }[];
+};
 
 export default function ItemsPage() {
   const [showAddModal, setShowAddModal] = useState(false);
+  const [items, setItems] = useState<Item[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchItems = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const supabase = await createClient();
+      
+      const { data, error } = await supabase
+        .from("items")
+        .select(`
+          part_number,
+          description,
+          uom,
+          quantity,
+          item_groups!inner (
+            name
+          )
+        `)
+        .order("part_number", { ascending: true });
+
+      if (error) {
+        throw error;
+      }
+
+      setItems(data || []);
+    } catch (err: any) {
+      setError(err.message || "Failed to load items");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchItems();
+  }, []);
+
+  const handleItemAdded = () => {
+    fetchItems();
+  };
 
   return (
     <div className="space-y-6">
@@ -17,21 +72,35 @@ export default function ItemsPage() {
             Manage your inventory items and stock levels
           </p>
         </div>
-        <Button onClick={() => setShowAddModal(true)}>Add Item</Button>
+        <div className="flex items-center gap-2">
+          <Button onClick={() => {/* TODO: Implement bulk manage */}}>
+            <Package className="mr-2 h-4 w-4" />
+            Bulk Manage
+          </Button>
+          <Button onClick={() => setShowAddModal(true)}>Add Item</Button>
+        </div>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Item Management</CardTitle>
+          <CardTitle>Inventory Items</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-muted-foreground">
-            Item management interface will be implemented here.
-          </p>
+          {error ? (
+            <div className="flex items-center justify-center py-8">
+              <p className="text-red-600">{error}</p>
+            </div>
+          ) : (
+            <ItemsTable data={items} loading={loading} />
+          )}
         </CardContent>
       </Card>
 
-      <AddItemModal open={showAddModal} onClose={() => setShowAddModal(false)} />
+      <AddItemModal 
+        open={showAddModal} 
+        onClose={() => setShowAddModal(false)} 
+        onItemAdded={handleItemAdded}
+      />
     </div>
   );
 }

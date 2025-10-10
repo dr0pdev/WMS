@@ -137,7 +137,7 @@ export function Sidebar({ className }: SidebarProps) {
               </div>
             </div>
             <p className="text-xs text-muted-foreground text-center">
-              © 2025 WMS System
+              © WMS
             </p>
           </div>
         </div>

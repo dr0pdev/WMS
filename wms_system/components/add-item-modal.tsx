@@ -11,13 +11,14 @@ import { createClient } from "@/lib/supabase/client";
 type AddItemModalProps = {
   open: boolean;
   onClose: () => void;
+  onItemAdded?: () => void;
 };
 
 async function fetchItemGroups() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("item_groups")
-    .select("name")
+    .select("item_group_id, name")
     .order("name", { ascending: true });
   if (error) {
     console.error("Error fetching item groups:", error);
@@ -26,8 +27,8 @@ async function fetchItemGroups() {
   return data;
 }
 
-export function AddItemModal({ open, onClose }: AddItemModalProps) {
-  const [itemGroups, setItemGroups] = useState<{ name: string }[]>([]);
+export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) {
+  const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string }[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
@@ -84,18 +85,58 @@ export function AddItemModal({ open, onClose }: AddItemModalProps) {
                 }
                 return errors;
               }}
-              onSubmit={async (values, { setSubmitting, resetForm }) => {
+              onSubmit={async (values, { setSubmitting, resetForm, setFieldError }) => {
                 try {
-                  console.log("Add Item submit", values);
+                  const supabase = await createClient();
+                  
+                  // Find the selected item group ID
+                  const selectedGroup = itemGroups.find(group => group.name === values.itemGroup);
+                  if (!selectedGroup) {
+                    setFieldError("itemGroup", "Selected item group not found");
+                    return;
+                  }
+
+                  // Insert the new item
+                  const { data, error } = await supabase
+                    .from("items")
+                    .insert({
+                      part_number: values.partNumber,
+                      description: values.description,
+                      uom: values.unitOfMeasurement,
+                      item_group_id: selectedGroup.item_group_id,
+                      quantity: Number(values.quantity)
+                    })
+                    .select();
+
+                  if (error) {
+                    console.error("Error inserting item:", error);
+                    if (error.code === '23505') { // Unique constraint violation
+                      setFieldError("partNumber", "Part number already exists");
+                    } else {
+                      setFieldError("general", error.message || "Failed to save item");
+                    }
+                    return;
+                  }
+
+                  console.log("Item saved successfully:", data);
                   resetForm();
                   onClose();
+                  onItemAdded?.();
+                } catch (error: any) {
+                  console.error("Unexpected error:", error);
+                  setFieldError("general", "An unexpected error occurred");
                 } finally {
                   setSubmitting(false);
                 }
               }}
             >
-              {({ isSubmitting }) => (
+              {({ isSubmitting, errors }) => (
                 <Form className="space-y-6">
+                  {errors.general && (
+                    <div className="p-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded-md">
+                      {errors.general}
+                    </div>
+                  )}
                   <div className="space-y-2">
                     <Label htmlFor="partNumber">Part Number</Label>
                     <Field id="partNumber" name="partNumber" as={Input} placeholder="e.g. PN-1001" />
@@ -127,7 +168,7 @@ export function AddItemModal({ open, onClose }: AddItemModalProps) {
                           {loadingGroups ? "Loading..." : "Select item group"}
                         </option>
                         {itemGroups.map((g) => (
-                          <option key={g.name} value={g.name}>
+                          <option key={g.item_group_id} value={g.name}>
                             {g.name}
                           </option>
                         ))}

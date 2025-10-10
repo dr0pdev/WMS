@@ -17,6 +17,12 @@ export default function DashboardPage() {
   const [totalIssues, setTotalIssues] = useState(0);
   const [totalProjects, setTotalProjects] = useState(0);
 
+  const refreshCounts = () => {
+    // Reset the groups loaded state to force reload
+    setLoadingCounts(true);
+    setCountsError(null);
+  };
+
   useEffect(() => {
     let isCancelled = false;
     const loadCounts = async () => {
@@ -27,9 +33,9 @@ export default function DashboardPage() {
 
         const [itemsRes, receiptsRes, issuesRes, projectsRes] = await Promise.all([
           supabase.from("items").select("part_number", { count: "exact", head: true }),
-          supabase.from("receipts").select("receipt_id", { count: "exact", head: true }),
-          supabase.from("issues").select("issue_id", { count: "exact", head: true }),
-          supabase.from("projects").select("project_code", { count: "exact", head: true }),
+          supabase.from("Receipts").select("receipt_id", { count: "exact", head: true }),
+          supabase.from("Issues").select("issue_id", { count: "exact", head: true }),
+          supabase.from("Projects").select("project_code", { count: "exact", head: true }),
         ]);
 
         if (!isCancelled) {
@@ -63,20 +69,20 @@ export default function DashboardPage() {
 
       {/* Stats Grid */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
+        <Card className="border-purple-200 bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-950 dark:to-purple-900 dark:border-purple-800">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <div className="flex items-center gap-2">
-              <Package className="h-4 w-4 text-muted-foreground" />
-              <CardTitle className="text-sm font-medium">Total Items</CardTitle>
+              <Package className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+              <CardTitle className="text-sm font-medium text-purple-900 dark:text-purple-100">Total Items</CardTitle>
             </div>
-            <Button variant="outline" size="sm" className="h-7 gap-1" onClick={() => setShowAddItem(true)}>
+            <Button variant="outline" size="sm" className="h-7 gap-1 border-purple-300 text-purple-700 hover:bg-purple-200 dark:border-purple-700 dark:text-purple-300 dark:hover:bg-purple-800" onClick={() => setShowAddItem(true)}>
               <Plus className="h-3 w-3" />
               <span className="text-xs">Add Item</span>
             </Button>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loadingCounts ? "—" : totalItems}</div>
-            <p className="text-xs text-muted-foreground">
+            <div className="text-2xl font-bold text-purple-900 dark:text-purple-100">{loadingCounts ? "—" : totalItems}</div>
+            <p className="text-xs text-purple-700 dark:text-purple-300">
               Items in inventory
             </p>
             {countsError && (
@@ -85,13 +91,13 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="border-purple-200 bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-950 dark:to-purple-900 dark:border-purple-800">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <div className="flex items-center gap-2">
-              <Truck className="h-4 w-4 text-muted-foreground" />
-              <CardTitle className="text-sm font-medium">Receipts</CardTitle>
+              <Truck className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+              <CardTitle className="text-sm font-medium text-purple-900 dark:text-purple-100">Receipts</CardTitle>
             </div>
-            <Button variant="outline" size="sm" className="h-7 gap-1" asChild>
+            <Button variant="outline" size="sm" className="h-7 gap-1 border-purple-300 text-purple-700 hover:bg-purple-200 dark:border-purple-700 dark:text-purple-300 dark:hover:bg-purple-800" asChild>
               <Link href="/dashboard/receipts">
                 <Plus className="h-3 w-3" />
                 <span className="text-xs">New Receipt</span>
@@ -99,8 +105,8 @@ export default function DashboardPage() {
             </Button>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loadingCounts ? "—" : totalReceipts}</div>
-            <p className="text-xs text-muted-foreground">
+            <div className="text-2xl font-bold text-purple-900 dark:text-purple-100">{loadingCounts ? "—" : totalReceipts}</div>
+            <p className="text-xs text-purple-700 dark:text-purple-300">
               Total receipts recorded
             </p>
             {countsError && (
@@ -109,13 +115,13 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="border-purple-200 bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-950 dark:to-purple-900 dark:border-purple-800">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <div className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-muted-foreground" />
-              <CardTitle className="text-sm font-medium">Issues</CardTitle>
+              <FileText className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+              <CardTitle className="text-sm font-medium text-purple-900 dark:text-purple-100">Issues</CardTitle>
             </div>
-            <Button variant="outline" size="sm" className="h-7 gap-1" asChild>
+            <Button variant="outline" size="sm" className="h-7 gap-1 border-purple-300 text-purple-700 hover:bg-purple-200 dark:border-purple-700 dark:text-purple-300 dark:hover:bg-purple-800" asChild>
               <Link href="/dashboard/issues">
                 <Plus className="h-3 w-3" />
                 <span className="text-xs">New Issue</span>
@@ -123,8 +129,8 @@ export default function DashboardPage() {
             </Button>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loadingCounts ? "—" : totalIssues}</div>
-            <p className="text-xs text-muted-foreground">
+            <div className="text-2xl font-bold text-purple-900 dark:text-purple-100">{loadingCounts ? "—" : totalIssues}</div>
+            <p className="text-xs text-purple-700 dark:text-purple-300">
               Items issued to projects
             </p>
             {countsError && (
@@ -133,13 +139,13 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="border-purple-200 bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-950 dark:to-purple-900 dark:border-purple-800">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <div className="flex items-center gap-2">
-              <FolderKanban className="h-4 w-4 text-muted-foreground" />
-              <CardTitle className="text-sm font-medium">Active Projects</CardTitle>
+              <FolderKanban className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+              <CardTitle className="text-sm font-medium text-purple-900 dark:text-purple-100">Active Projects</CardTitle>
             </div>
-            <Button variant="outline" size="sm" className="h-7 gap-1" asChild>
+            <Button variant="outline" size="sm" className="h-7 gap-1 border-purple-300 text-purple-700 hover:bg-purple-200 dark:border-purple-700 dark:text-purple-300 dark:hover:bg-purple-800" asChild>
               <Link href="/dashboard/projects">
                 <span className="text-xs">View All</span>
                 <ArrowRight className="h-3 w-3" />
@@ -147,8 +153,8 @@ export default function DashboardPage() {
             </Button>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loadingCounts ? "—" : totalProjects}</div>
-            <p className="text-xs text-muted-foreground">
+            <div className="text-2xl font-bold text-purple-900 dark:text-purple-100">{loadingCounts ? "—" : totalProjects}</div>
+            <p className="text-xs text-purple-700 dark:text-purple-300">
               Projects in progress
             </p>
             {countsError && (
@@ -194,7 +200,11 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
-      <AddItemModal open={showAddItem} onClose={() => setShowAddItem(false)} />
+      <AddItemModal 
+        open={showAddItem} 
+        onClose={() => setShowAddItem(false)} 
+        onItemAdded={refreshCounts}
+      />
     </div>
   );
 }
