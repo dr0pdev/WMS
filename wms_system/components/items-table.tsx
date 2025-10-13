@@ -39,7 +39,7 @@ type Item = {
   project_code?: string | null;
   item_groups: {
     name: string;
-  }[];
+  } | null;
 };
 
 type ItemsTableProps = {
@@ -98,7 +98,7 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
     const csvRows = [header.join(",")];
     rows.forEach((r) => {
       const item = r.original as Item;
-      const itemGroupName = item.item_groups?.[0]?.name ?? "";
+      const itemGroupName = item.item_groups?.name ?? "";
       const values = [
         item.part_number,
         item.description,
@@ -195,11 +195,11 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
           );
         },
         cell: ({ row }) => {
-          const itemGroup = row.original.item_groups?.[0]?.name || "N/A";
+          const itemGroup = row.original.item_groups?.name || "N/A";
           return <div>{itemGroup}</div>;
         },
         filterFn: (row, id, value) => {
-          const itemGroup = row.original.item_groups?.[0]?.name || "";
+          const itemGroup = row.original.item_groups?.name || "";
           return itemGroup.toLowerCase().includes(value.toLowerCase());
         },
       },

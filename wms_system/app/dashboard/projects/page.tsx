@@ -1,73 +1,470 @@
+"use client";
+
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { createClient } from "@/lib/supabase/server";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { createClient } from "@/lib/supabase/client";
+import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
-export default async function ProjectsPage() {
-  const supabase = await createClient();
-  const { data: projects, error } = await supabase
-    .from("Projects")
-    .select("project_code, project_name, project_status")
-    .order("project_name", { ascending: true });
+type Project = {
+  project_code: string;
+  project_name: string;
+  project_status: string;
+};
+
+type ProjectItem = {
+  part_number: string;
+  description: string;
+  uom: string;
+  quantity: number;
+  item_groups: {
+    name: string;
+  } | null;
+};
+
+type ProjectReceipt = {
+  receipt_id: number;
+  po_number: number;
+  po_type: string;
+  part_number: string;
+  vendor_id: number | null;
+  quantity: number;
+  igp_number: string | null;
+  items: {
+    description: string;
+  } | null;
+  Vendors: {
+    vendor_name: string;
+  } | null;
+};
+
+type ProjectIssue = {
+  issue_id: number;
+  issue_date: string;
+  part_number: string;
+  quantity: number;
+  ogp_number: string | null;
+  dc_number: string | null;
+  items: {
+    description: string;
+  } | null;
+};
+
+export default function ProjectsPage() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [projectItems, setProjectItems] = useState<ProjectItem[]>([]);
+  const [projectReceipts, setProjectReceipts] = useState<ProjectReceipt[]>([]);
+  const [projectIssues, setProjectIssues] = useState<ProjectIssue[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [receiptsLoading, setReceiptsLoading] = useState(false);
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchProjects = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const supabase = await createClient();
+      
+      const { data, error } = await supabase
+        .from("Projects")
+        .select("project_code, project_name, project_status")
+        .order("project_name", { ascending: true });
+
+      if (error) {
+        throw error;
+      }
+
+      setProjects(data || []);
+    } catch (err: any) {
+      setError(err.message || "Failed to load projects");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchProjectItems = async (projectCode: string) => {
+    try {
+      setItemsLoading(true);
+      const supabase = await createClient();
+      
+      const { data, error } = await supabase
+        .from("items")
+        .select(`
+          part_number,
+          description,
+          uom,
+          quantity,
+          item_group_id,
+          item_groups!item_group_id (
+            name
+          )
+        `)
+        .eq("project_code", projectCode)
+        .order("part_number", { ascending: true });
+
+      if (error) {
+        throw error;
+      }
+
+      setProjectItems((data || []) as unknown as ProjectItem[]);
+    } catch (err: any) {
+      console.error("Error fetching project items:", err);
+      setProjectItems([]);
+    } finally {
+      setItemsLoading(false);
+    }
+  };
+
+  const fetchProjectReceipts = async (projectCode: string) => {
+    try {
+      setReceiptsLoading(true);
+      const supabase = await createClient();
+      
+      const { data, error } = await supabase
+        .from("Receipts")
+        .select(`
+          receipt_id,
+          po_number,
+          po_type,
+          part_number,
+          vendor_id,
+          quantity,
+          igp_number,
+          items!part_number (
+            description
+          ),
+          Vendors!vendor_id (
+            vendor_name
+          )
+        `)
+        .eq("project_code", projectCode)
+        .order("receipt_id", { ascending: false });
+
+      if (error) {
+        throw error;
+      }
+
+      setProjectReceipts((data || []) as unknown as ProjectReceipt[]);
+    } catch (err: any) {
+      console.error("Error fetching project receipts:", err);
+      setProjectReceipts([]);
+    } finally {
+      setReceiptsLoading(false);
+    }
+  };
+
+  const fetchProjectIssues = async (projectCode: string) => {
+    try {
+      setIssuesLoading(true);
+      const supabase = await createClient();
+      
+      const { data, error } = await supabase
+        .from("Issues")
+        .select(`
+          issue_id,
+          issue_date,
+          part_number,
+          quantity,
+          ogp_number,
+          dc_number,
+          items!part_number (
+            description
+          )
+        `)
+        .eq("project_code", projectCode)
+        .order("issue_date", { ascending: false });
+
+      if (error) {
+        throw error;
+      }
+
+      setProjectIssues((data || []) as unknown as ProjectIssue[]);
+    } catch (err: any) {
+      console.error("Error fetching project issues:", err);
+      setProjectIssues([]);
+    } finally {
+      setIssuesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchProjects();
+  }, []);
+
+  const handleProjectSelect = (project: Project) => {
+    setSelectedProject(project);
+    fetchProjectItems(project.project_code);
+    fetchProjectReceipts(project.project_code);
+    fetchProjectIssues(project.project_code);
+  };
+
+  const handleMoveItem = (item: ProjectItem) => {
+    // TODO: Implement move item functionality
+    console.log("Move item:", item);
+    // This will open a modal or form to select target project
+  };
+
+  const handleEditItem = (item: ProjectItem) => {
+    // TODO: Implement edit item functionality
+    console.log("Edit item:", item);
+    // This will open a modal or form to edit item details
+  };
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Projects</h1>
-        <p className="text-muted-foreground">List of projects</p>
+        <p className="text-muted-foreground">Select a project to view its items</p>
       </div>
 
+      {/* Project Selector */}
       <Card>
         <CardHeader>
-          <CardTitle>Projects</CardTitle>
+          <CardTitle>Select Project</CardTitle>
         </CardHeader>
         <CardContent>
-          {error ? (
-            <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              {error.message}
-            </div>
-          ) : (
-            <div className="max-w-[50vw]">
-              <div className="rounded-md border">
-                <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Project Code</TableHead>
-                    <TableHead>Project Name</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(projects || []).map((p) => (
-                    <TableRow key={p.project_code}>
-                      <TableCell className="font-medium">{p.project_code}</TableCell>
-                      <TableCell>{p.project_name}</TableCell>
-                      <TableCell>
-                        <span
-                          className={
-                            p.project_status === "ACTIVE"
-                              ? "inline-flex items-center rounded bg-green-100 px-2 py-1 text-xs font-medium text-green-800"
-                              : "inline-flex items-center rounded bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700"
-                          }
-                        >
-                          {p.project_status}
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {!projects?.length && (
-                    <TableRow>
-                      <TableCell colSpan={3} className="h-24 text-center text-sm text-muted-foreground">
-                        No projects found.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-                </Table>
-              </div>
-            </div>
-          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="w-full justify-between">
+                {selectedProject ? (
+                  <span className="flex items-center gap-2">
+                    <Package className="h-4 w-4" />
+                    {selectedProject.project_name} ({selectedProject.project_code})
+                  </span>
+                ) : (
+                  "Choose a project..."
+                )}
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-96">
+              {projects.map((project) => (
+                <DropdownMenuItem
+                  key={project.project_code}
+                  onClick={() => handleProjectSelect(project)}
+                  className="cursor-pointer"
+                >
+                  <div className="flex flex-col">
+                    <span className="font-medium">{project.project_name}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {project.project_code} • {project.project_status}
+                    </span>
+                  </div>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </CardContent>
       </Card>
+
+      {/* Project Data Tabs */}
+      {selectedProject && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              Project Data for {selectedProject.project_name}
+              <span className="ml-2 text-sm font-normal text-muted-foreground">
+                ({selectedProject.project_code})
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Tabs defaultValue="items" className="w-full">
+              <TabsList className="grid w-full grid-cols-3">
+                <TabsTrigger value="items" className="flex items-center gap-2">
+                  <Package className="h-4 w-4" />
+                  Items ({projectItems.length})
+                </TabsTrigger>
+                <TabsTrigger value="receipts" className="flex items-center gap-2">
+                  <Receipt className="h-4 w-4" />
+                  Receipts ({projectReceipts.length})
+                </TabsTrigger>
+                <TabsTrigger value="issues" className="flex items-center gap-2">
+                  <Send className="h-4 w-4" />
+                  Issues ({projectIssues.length})
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="items" className="mt-6">
+                {itemsLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <div className="text-sm text-muted-foreground">Loading items...</div>
+                  </div>
+                ) : (
+                  <div className="rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Part Number</TableHead>
+                          <TableHead>Description</TableHead>
+                          <TableHead>UOM</TableHead>
+                          <TableHead>Quantity</TableHead>
+                          <TableHead>Item Group</TableHead>
+                          <TableHead className="w-[50px]">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {projectItems.map((item) => (
+                          <TableRow key={item.part_number}>
+                            <TableCell className="font-medium">{item.part_number}</TableCell>
+                            <TableCell>{item.description}</TableCell>
+                            <TableCell>{item.uom}</TableCell>
+                            <TableCell>{item.quantity}</TableCell>
+                            <TableCell>
+                              <span className="inline-flex items-center rounded bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800">
+                                {item.item_groups?.name || "N/A"}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" className="h-8 w-8 p-0">
+                                    <span className="sr-only">Open menu</span>
+                                    <MoreHorizontal className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem
+                                    onClick={() => handleMoveItem(item)}
+                                    className="cursor-pointer"
+                                  >
+                                    <Move className="mr-2 h-4 w-4" />
+                                    Move to another project
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => handleEditItem(item)}
+                                    className="cursor-pointer"
+                                  >
+                                    <Edit className="mr-2 h-4 w-4" />
+                                    Edit item details
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                        {!projectItems.length && !itemsLoading && (
+                          <TableRow>
+                            <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
+                              No items found for this project.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="receipts" className="mt-6">
+                {receiptsLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <div className="text-sm text-muted-foreground">Loading receipts...</div>
+                  </div>
+                ) : (
+                  <div className="rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Receipt ID</TableHead>
+                          <TableHead>PO Number</TableHead>
+                          <TableHead>PO Type</TableHead>
+                          <TableHead>Part Number</TableHead>
+                          <TableHead>Description</TableHead>
+                          <TableHead>Vendor</TableHead>
+                          <TableHead>Quantity</TableHead>
+                          <TableHead>IGP Number</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {projectReceipts.map((receipt) => (
+                          <TableRow key={receipt.receipt_id}>
+                            <TableCell className="font-medium">{receipt.receipt_id}</TableCell>
+                            <TableCell>{receipt.po_number}</TableCell>
+                            <TableCell>
+                              <span className="inline-flex items-center rounded bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800">
+                                {receipt.po_type}
+                              </span>
+                            </TableCell>
+                            <TableCell className="font-medium">{receipt.part_number}</TableCell>
+                            <TableCell>{receipt.items?.description || "N/A"}</TableCell>
+                            <TableCell>{receipt.Vendors?.vendor_name || "N/A"}</TableCell>
+                            <TableCell>{receipt.quantity}</TableCell>
+                            <TableCell>{receipt.igp_number || "N/A"}</TableCell>
+                          </TableRow>
+                        ))}
+                        {!projectReceipts.length && !receiptsLoading && (
+                          <TableRow>
+                            <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                              No receipts found for this project.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="issues" className="mt-6">
+                {issuesLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <div className="text-sm text-muted-foreground">Loading issues...</div>
+                  </div>
+                ) : (
+                  <div className="rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Issue ID</TableHead>
+                          <TableHead>Issue Date</TableHead>
+                          <TableHead>Part Number</TableHead>
+                          <TableHead>Description</TableHead>
+                          <TableHead>Quantity</TableHead>
+                          <TableHead>OGP Number</TableHead>
+                          <TableHead>DC Number</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {projectIssues.map((issue) => (
+                          <TableRow key={issue.issue_id}>
+                            <TableCell className="font-medium">{issue.issue_id}</TableCell>
+                            <TableCell>{new Date(issue.issue_date).toLocaleDateString()}</TableCell>
+                            <TableCell className="font-medium">{issue.part_number}</TableCell>
+                            <TableCell>{issue.items?.description || "N/A"}</TableCell>
+                            <TableCell>{issue.quantity}</TableCell>
+                            <TableCell>{issue.ogp_number || "N/A"}</TableCell>
+                            <TableCell>{issue.dc_number || "N/A"}</TableCell>
+                          </TableRow>
+                        ))}
+                        {!projectIssues.length && !issuesLoading && (
+                          <TableRow>
+                            <TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">
+                              No issues found for this project.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
+          </CardContent>
+        </Card>
+      )}
+
     </div>
   );
 }

@@ -15,7 +15,7 @@ type Item = {
   quantity: number;
   item_groups: {
     name: string;
-  }[];
+  } | null;
 };
 
 export default function ItemsPage() {
@@ -37,7 +37,8 @@ export default function ItemsPage() {
           description,
           uom,
           quantity,
-          item_groups!inner (
+          item_group_id,
+          item_groups!item_group_id (
             name
           )
         `)
@@ -47,7 +48,7 @@ export default function ItemsPage() {
         throw error;
       }
 
-      setItems(data || []);
+      setItems((data || []) as unknown as Item[]);
     } catch (err: any) {
       setError(err.message || "Failed to load items");
     } finally {
