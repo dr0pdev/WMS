@@ -22,13 +22,21 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ChevronRight, Eye, Pencil, Trash2 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { createClient } from "@/lib/supabase/client";
 
 type Item = {
   part_number: string;
   description: string;
   uom: string;
   quantity: number;
+  project_code?: string | null;
   item_groups: {
     name: string;
   }[];
@@ -42,6 +50,83 @@ type ItemsTableProps = {
 export function ItemsTable({ data, loading }: ItemsTableProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+  const [openRowId, setOpenRowId] = useState<string | null>(null);
+  const [serialsOpen, setSerialsOpen] = useState(false);
+  const [serialsLoading, setSerialsLoading] = useState(false);
+  const [serialsError, setSerialsError] = useState<string | null>(null);
+  const [serials, setSerials] = useState<{ serial_number: string | null }[]>([]);
+  const [serialsPartNumber, setSerialsPartNumber] = useState<string | null>(null);
+
+  const handleViewSerials = async (partNumber: string) => {
+    setOpenRowId(null);
+    setSerialsOpen(true);
+    setSerialsPartNumber(partNumber);
+    setSerialsLoading(true);
+    setSerialsError(null);
+    try {
+      console.log("Fetching serials for part number:", partNumber);
+      const supabase = await createClient();
+      const { data: rows, error } = await supabase
+        .from("item_serials")
+        .select("serial_number")
+        .eq("part_number", partNumber)
+        .order("serial_number", { ascending: true, nullsFirst: true });
+      if (error) {
+        setSerialsError(error.message || "Failed to load serials");
+        setSerials([]);
+      } else {
+        setSerials(rows || []);
+      }
+    } catch (e: any) {
+      setSerialsError(e?.message || "Unexpected error");
+      setSerials([]);
+    } finally {
+      setSerialsLoading(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const rows = table.getFilteredRowModel().rows;
+    const header = [
+      "part_number",
+      "description",
+      "uom",
+      "item_group",
+      "project_code",
+      "quantity",
+    ];
+    const csvRows = [header.join(",")];
+    rows.forEach((r) => {
+      const item = r.original as Item;
+      const itemGroupName = item.item_groups?.[0]?.name ?? "";
+      const values = [
+        item.part_number,
+        item.description,
+        item.uom,
+        itemGroupName,
+        item.project_code ?? "",
+        String(item.quantity),
+      ];
+      const escaped = values.map((v) => {
+        const s = String(v ?? "");
+        // Escape quotes and wrap if needed
+        if (s.includes("\"") || s.includes(",") || s.includes("\n")) {
+          return `"${s.replace(/\"/g, '""')}"`;
+        }
+        return s;
+      });
+      csvRows.push(escaped.join(","));
+    });
+    const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `items_export_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const columns: ColumnDef<Item>[] = useMemo(
     () => [
@@ -116,6 +201,25 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
         filterFn: (row, id, value) => {
           const itemGroup = row.original.item_groups?.[0]?.name || "";
           return itemGroup.toLowerCase().includes(value.toLowerCase());
+        },
+      },
+      {
+        accessorKey: "project_code",
+        header: ({ column }) => {
+          return (
+            <Button
+              variant="ghost"
+              onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+              className="h-auto p-0 font-medium"
+            >
+              Project Code
+              <ArrowUpDown className="ml-2 h-4 w-4" />
+            </Button>
+          );
+        },
+        cell: ({ row }) => {
+          const code = (row.getValue("project_code") as string) || "";
+          return <div>{code}</div>;
         },
       },
       {
@@ -197,6 +301,14 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
           }
           className="max-w-sm"
         />
+        <Input
+          placeholder="Filter by project..."
+          value={(table.getColumn("project_code")?.getFilterValue() as string) ?? ""}
+          onChange={(event) =>
+            table.getColumn("project_code")?.setFilterValue(event.target.value)
+          }
+          className="max-w-sm"
+        />
       </div>
 
       {/* Table */}
@@ -223,19 +335,44 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
           <TableBody>
             {table.getRowModel().rows?.length ? (
               table.getRowModel().rows.map((row) => (
-                <TableRow
+                <DropdownMenu
                   key={row.id}
-                  data-state={row.getIsSelected() && "selected"}
+                  open={openRowId === row.id}
+                  onOpenChange={(isOpen) => {
+                    if (!isOpen) setOpenRowId(null);
+                  }}
                 >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
+                  <DropdownMenuTrigger asChild>
+                    <TableRow
+                      data-state={row.getIsSelected() && "selected"}
+                      className="cursor-pointer"
+                      onClick={() => setOpenRowId(row.id)}
+                    >
+                      {row.getVisibleCells().map((cell) => (
+                        <TableCell key={cell.id}>
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext()
+                          )}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" sideOffset={4}>
+                    <DropdownMenuItem onClick={() => handleViewSerials(row.original.part_number)} className="text-blue-600 focus:text-blue-700">
+                      <Eye className="mr-2 h-4 w-4" />
+                      View Serial Numbers
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => console.log("Edit Details", row.original.part_number)} className="text-amber-600 focus:text-amber-700">
+                      <Pencil className="mr-2 h-4 w-4" />
+                      Edit Details
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => console.log("Delete Item", row.original.part_number)} className="text-red-600 focus:text-red-700">
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      Delete Item
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ))
             ) : (
               <TableRow>
@@ -251,8 +388,58 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
         </Table>
       </div>
 
+      {/* Serials Modal */}
+      {serialsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setSerialsOpen(false)} />
+          <div className="relative z-10 w-full max-w-xl">
+            <div className="rounded-md border bg-background shadow">
+              <div className="flex items-center justify-between border-b p-4">
+                <div className="font-semibold">Serial Numbers {serialsPartNumber ? `for ${serialsPartNumber}` : ""}</div>
+                <Button variant="outline" size="sm" onClick={() => setSerialsOpen(false)}>Close</Button>
+              </div>
+              <div className="p-4">
+                {serialsError && (
+                  <div className="mb-3 rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">
+                    {serialsError}
+                  </div>
+                )}
+                {serialsLoading ? (
+                  <div className="py-6 text-sm text-muted-foreground">Loading serials...</div>
+                ) : (
+                  <div className="rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Serial Number</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {serials.length ? (
+                          serials.map((s, idx) => (
+                            <TableRow key={idx}>
+                              <TableCell>{s.serial_number ?? "—"}</TableCell>
+                            </TableRow>
+                          ))
+                        ) : (
+                          <TableRow>
+                            <TableCell className="h-24 text-center text-sm text-muted-foreground">
+                              No serials found.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Pagination */}
-      <div className="flex items-center justify-between space-x-2 py-4">
+      <div className="relative flex items-center justify-between space-x-2 py-4">
         <div className="flex-1 text-sm text-muted-foreground">
           {table.getFilteredRowModel().rows.length} of{" "}
           {table.getCoreRowModel().rows.length} row(s) total.
@@ -295,6 +482,11 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
           >
             Next
             <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
+        <div className="absolute right-0">
+          <Button variant="outline" size="sm" onClick={handleExportCsv}>
+            Export CSV
           </Button>
         </div>
       </div>

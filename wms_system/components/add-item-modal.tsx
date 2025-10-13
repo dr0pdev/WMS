@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
+import { useRouter } from "next/navigation";
 
 type AddItemModalProps = {
   open: boolean;
@@ -27,11 +28,30 @@ async function fetchItemGroups() {
   return data;
 }
 
+async function fetchProjects() {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("Projects")
+    .select("project_code, project_name, project_status")
+    .order("project_name", { ascending: true });
+  if (error) {
+    console.error("Error fetching projects:", error);
+    return [];
+  }
+  return data;
+}
+
 export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) {
+  const router = useRouter();
   const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string }[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
+  const [projects, setProjects] = useState<{ project_code: string; project_name: string; project_status?: string }[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [generalError, setGeneralError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || groupsLoaded) return;
@@ -52,6 +72,25 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
     };
   }, [open, groupsLoaded]);
 
+  useEffect(() => {
+    if (!open || projectsLoaded) return;
+    let isCancelled = false;
+    const load = async () => {
+      setLoadingProjects(true);
+      setProjectsError(null);
+      const data = await fetchProjects();
+      if (!isCancelled) {
+        setProjects(Array.isArray(data) ? data : []);
+        setLoadingProjects(false);
+        setProjectsLoaded(true);
+      }
+    };
+    load();
+    return () => {
+      isCancelled = true;
+    };
+  }, [open, projectsLoaded]);
+
   if (!open) return null;
 
   return (
@@ -70,7 +109,9 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                 description: "",
                 unitOfMeasurement: "",
                 itemGroup: "",
+                projectCode: "",
                 quantity: "",
+                hasSerials: false,
               }}
               validate={(values) => {
                 const errors: Record<string, string> = {};
@@ -87,6 +128,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
               }}
               onSubmit={async (values, { setSubmitting, resetForm, setFieldError }) => {
                 try {
+                  setGeneralError(null);
                   const supabase = await createClient();
                   
                   // Find the selected item group ID
@@ -104,6 +146,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                       description: values.description,
                       uom: values.unitOfMeasurement,
                       item_group_id: selectedGroup.item_group_id,
+                      project_code: values.projectCode || null,
                       quantity: Number(values.quantity)
                     })
                     .select();
@@ -113,28 +156,48 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                     if (error.code === '23505') { // Unique constraint violation
                       setFieldError("partNumber", "Part number already exists");
                     } else {
-                      setFieldError("general", error.message || "Failed to save item");
+                      setGeneralError(error.message || "Failed to save item");
                     }
                     return;
+                  }
+
+                  // After item insert, optionally create placeholder serial rows equal to quantity
+                  const quantityNum = Number(values.quantity);
+                  if (values.hasSerials && quantityNum > 0) {
+                    const serialRows: { part_number: string; serial_number: string | null }[] = Array.from(
+                      { length: quantityNum },
+                      () => ({ part_number: values.partNumber, serial_number: null })
+                    );
+
+                    const { error: serialsError } = await supabase
+                      .from("item_serials")
+                      .insert(serialRows);
+
+                    if (serialsError) {
+                      console.error("Error inserting item serials:", serialsError);
+                      setGeneralError(serialsError.message || "Failed to create item serials");
+                      return;
+                    }
                   }
 
                   console.log("Item saved successfully:", data);
                   resetForm();
                   onClose();
                   onItemAdded?.();
+                  router.refresh();
                 } catch (error: any) {
                   console.error("Unexpected error:", error);
-                  setFieldError("general", "An unexpected error occurred");
+                  setGeneralError("An unexpected error occurred");
                 } finally {
                   setSubmitting(false);
                 }
               }}
             >
-              {({ isSubmitting, errors }) => (
+              {({ isSubmitting }) => (
                 <Form className="space-y-6">
-                  {errors.general && (
+                  {generalError && (
                     <div className="p-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded-md">
-                      {errors.general}
+                      {generalError}
                     </div>
                   )}
                   <div className="space-y-2">
@@ -180,10 +243,38 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                     </div>
                   </div>
 
+                <div className="space-y-2">
+                  <Label htmlFor="projectCode">Project</Label>
+                  <Field
+                    id="projectCode"
+                    name="projectCode"
+                    as="select"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <option value="">
+                      {loadingProjects ? "Loading..." : "Select project (optional)"}
+                    </option>
+                    {projects
+                      .map((p) => (
+                        <option key={p.project_code} value={p.project_code}>
+                          {p.project_name}
+                        </option>
+                      ))}
+                  </Field>
+                  {projectsError && (
+                    <p className="text-sm text-red-600">{projectsError}</p>
+                  )}
+                </div>
+
                   <div className="space-y-2">
                     <Label htmlFor="quantity">Quantity</Label>
                     <Field id="quantity" name="quantity" as={Input} type="number" min="0" placeholder="0" />
                     <ErrorMessage name="quantity" component="p" className="text-sm text-red-600" />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Field id="hasSerials" name="hasSerials" type="checkbox" />
+                    <Label htmlFor="hasSerials">Has serial numbers</Label>
                   </div>
 
                   <div className="flex items-center gap-3">
