@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,6 +18,7 @@ type Item = {
   description: string;
   uom: string;
   quantity: number;
+  project_code?: string | null;
   item_groups: {
     name: string;
   } | null;
@@ -45,6 +47,12 @@ export default function ItemsPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [quantityEdits, setQuantityEdits] = useState<Record<string, string>>({});
+  // CSV Import state (Bulk Manage → Add Items tab)
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [csvBusy, setCsvBusy] = useState(false);
+  const [csvRows, setCsvRows] = useState<any[]>([]);
+  const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
+  const [importBusy, setImportBusy] = useState(false);
 
   const fetchItems = async () => {
     try {
@@ -59,6 +67,7 @@ export default function ItemsPage() {
           description,
           uom,
           quantity,
+          project_code,
           item_group_id,
           item_groups!item_group_id (
             name
@@ -165,8 +174,7 @@ export default function ItemsPage() {
                 <div className="mx-auto max-w-6xl">
                   <TabsList>
                     <TabsTrigger value="items">Items</TabsTrigger>
-                    <TabsTrigger value="actions">Actions</TabsTrigger>
-                    <TabsTrigger value="review">Review</TabsTrigger>
+                    <TabsTrigger value="actions">Add Items</TabsTrigger>
                   </TabsList>
                 </div>
 
@@ -461,17 +469,249 @@ export default function ItemsPage() {
                 </TabsContent>
 
                 <TabsContent value="actions" className="h-[calc(100%-2.75rem)]">
-                  <div className="mx-auto max-w-3xl h-full">
-                    <div className="rounded-md border h-full p-4 text-sm text-muted-foreground">
-                      Configure bulk actions here.
-                    </div>
-                  </div>
-                </TabsContent>
+                  <div className="mx-auto max-w-6xl h-full">
+                    <div className="rounded-md border h-full p-4 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-lg font-semibold">Import Items from CSV</h3>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            onClick={() => {
+                              setCsvError(null);
+                              setCsvRows([]);
+                              setCsvHeaders([]);
+                            }}
+                          >
+                            Clear
+                          </Button>
+                          <Button asChild disabled={csvBusy}>
+                            <label className="cursor-pointer">
+                              {csvBusy ? "Parsing..." : "Import CSV"}
+                              <input
+                                type="file"
+                                accept=".csv,text/csv"
+                                className="hidden"
+                                onChange={async (e) => {
+                                  try {
+                                    setCsvError(null);
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    setCsvBusy(true);
+                                    const text = await file.text();
+                                    
+                                    // Simple CSV parse
+                                    const rows: string[][] = [];
+                                    let cur = "";
+                                    let inQuotes = false;
+                                    let row: string[] = [];
+                                    
+                                    for (const ch of text) {
+                                      if (ch === '"') {
+                                        if (inQuotes && cur.endsWith('"')) {
+                                          cur = cur.slice(0, -1) + '"';
+                                        }
+                                        inQuotes = !inQuotes;
+                                        cur += '"';
+                                      } else if (ch === ',' && !inQuotes) {
+                                        row.push(cur);
+                                        cur = "";
+                                      } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+                                        if (cur !== "" || row.length > 0) {
+                                          row.push(cur);
+                                          rows.push(row);
+                                          row = [];
+                                        }
+                                        cur = "";
+                                      } else {
+                                        cur += ch;
+                                      }
+                                    }
+                                    if (cur.length > 0 || row.length > 0) {
+                                      row.push(cur);
+                                      rows.push(row);
+                                    }
 
-                <TabsContent value="review" className="h-[calc(100%-2.75rem)]">
-                  <div className="mx-auto max-w-3xl h-full">
-                    <div className="rounded-md border h-full p-4 text-sm text-muted-foreground">
-                      Review changes before applying.
+                                    // Normalize: trim quotes and spaces
+                                    const normalized = rows
+                                      .map((r) => r.map((c) => {
+                                        let s = c.trim();
+                                        if (s.startsWith('"') && s.endsWith('"')) {
+                                          s = s.slice(1, -1).replace(/""/g, '"');
+                                        }
+                                        return s;
+                                      }))
+                                      .filter((r) => r.some((c) => c !== ""));
+
+                                    if (normalized.length === 0) { 
+                                      setCsvError("CSV appears to be empty"); 
+                                      setCsvBusy(false); 
+                                      return; 
+                                    }
+                                    
+                                    const header = normalized[0];
+                                    const rowsOnly = normalized.slice(1);
+                                    
+                                    // Check for required columns
+                                    const required = ["part_number", "description", "uom", "quantity"];
+                                    const missing = required.filter((h) => !header.includes(h));
+                                    if (missing.length) { 
+                                      setCsvError(`Missing required column(s): ${missing.join(', ')}`); 
+                                      setCsvBusy(false); 
+                                      return; 
+                                    }
+
+                                    const headerIndex: Record<string, number> = Object.fromEntries(
+                                      header.map((h, idx) => [h, idx])
+                                    );
+                                    
+                                    const mapped = rowsOnly.map((r, idx) => {
+                                      const partNumber = r[headerIndex["part_number"]] ?? "";
+                                      const description = r[headerIndex["description"]] ?? "";
+                                      const uom = r[headerIndex["uom"]] ?? "";
+                                      const quantity = Number(r[headerIndex["quantity"]] ?? "0") || 0;
+                                      const itemGroupName = r[headerIndex["item_group"]] ?? r[headerIndex["item_group_name"]] ?? "";
+                                      const projectCode = r[headerIndex["project_code"]] ?? "";
+                                      
+                                      return {
+                                        part_number: partNumber,
+                                        description: description,
+                                        uom: uom,
+                                        quantity: quantity,
+                                        item_group_name: itemGroupName,
+                                        project_code: projectCode,
+                                        row_index: idx + 2 // +2 because we skip header and 0-indexed
+                                      };
+                                    });
+
+                                    // Validate basic fields
+                                    for (const m of mapped) {
+                                      if (!m.part_number || !m.description || !m.uom) { 
+                                        setCsvError(`Row ${m.row_index}: Each row must have part_number, description, uom`); 
+                                        setCsvBusy(false); 
+                                        return; 
+                                      }
+                                      if (m.quantity < 0) { 
+                                        setCsvError(`Row ${m.row_index}: Quantity cannot be negative`); 
+                                        setCsvBusy(false); 
+                                        return; 
+                                      }
+                                    }
+
+                                    setCsvHeaders(header);
+                                    setCsvRows(mapped);
+                                    setCsvBusy(false);
+                                  } catch (err: any) {
+                                    setCsvError(err?.message || "Failed to parse CSV");
+                                    setCsvBusy(false);
+                                  }
+                                }}
+                              />
+                            </label>
+                          </Button>
+                        </div>
+                      </div>
+
+                      {csvError && (
+                        <div className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{csvError}</div>
+                      )}
+
+                      {/* Preview table */}
+                      <div className="rounded-md border h-[calc(100%-8rem)] overflow-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Part Number</TableHead>
+                              <TableHead>Description</TableHead>
+                              <TableHead>UOM</TableHead>
+                              <TableHead>Item Group</TableHead>
+                              <TableHead>Project Code</TableHead>
+                              <TableHead className="text-right">Quantity</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {csvRows.length ? (
+                              csvRows.map((it, idx) => (
+                                <TableRow key={idx}>
+                                  <TableCell className="font-medium">{it.part_number}</TableCell>
+                                  <TableCell>{it.description}</TableCell>
+                                  <TableCell>{it.uom}</TableCell>
+                                  <TableCell>{it.item_group_name || ""}</TableCell>
+                                  <TableCell>{it.project_code || ""}</TableCell>
+                                  <TableCell className="text-right">{it.quantity}</TableCell>
+                                </TableRow>
+                              ))
+                            ) : (
+                              <TableRow>
+                                <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
+                                  No CSV loaded. Click "Import CSV" to select a file.
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </TableBody>
+                        </Table>
+                      </div>
+
+                      <div className="flex items-center justify-end">
+                        <Button
+                          disabled={importBusy || csvRows.length === 0}
+                          onClick={async () => {
+                            try {
+                              setCsvError(null);
+                              setImportBusy(true);
+                              const supabase = await createClient();
+                              
+                              // Process each row
+                              for (const row of csvRows) {
+                                // Find item group by name
+                                let itemGroupId = null;
+                                if (row.item_group_name) {
+                                  const group = itemGroups.find(g => g.name === row.item_group_name);
+                                  if (group) {
+                                    itemGroupId = group.item_group_id;
+                                  } else {
+                                    setCsvError(`Item group "${row.item_group_name}" not found. Please create it first.`);
+                                    setImportBusy(false);
+                                    return;
+                                  }
+                                }
+
+                                // Insert item
+                                const { error: insertErr } = await supabase
+                                  .from("items")
+                                  .insert({
+                                    part_number: row.part_number,
+                                    description: row.description,
+                                    uom: row.uom,
+                                    quantity: row.quantity,
+                                    item_group_id: itemGroupId,
+                                    project_code: row.project_code || null,
+                                  });
+
+                                if (insertErr) {
+                                  if (insertErr.code === '23505') {
+                                    setCsvError(`Part number "${row.part_number}" already exists`);
+                                  } else {
+                                    setCsvError(insertErr.message || "Failed to insert items");
+                                  }
+                                  setImportBusy(false);
+                                  return;
+                                }
+                              }
+
+                              // Clear and refresh
+                              setCsvRows([]);
+                              setCsvHeaders([]);
+                              await fetchItems();
+                              setImportBusy(false);
+                            } catch (e: any) {
+                              setCsvError(e?.message || "Unexpected error");
+                              setImportBusy(false);
+                            }
+                          }}
+                        >
+                          {importBusy ? "Importing..." : "Add All Items"}
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 </TabsContent>
