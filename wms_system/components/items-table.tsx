@@ -30,6 +30,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { createClient } from "@/lib/supabase/client";
+import { EditItemModal } from "@/components/edit-item-modal";
+import { toast } from "sonner";
 
 type Item = {
   part_number: string;
@@ -46,9 +48,10 @@ type Item = {
 type ItemsTableProps = {
   data: Item[];
   loading?: boolean;
+  onItemUpdated?: () => void;
 };
 
-export function ItemsTable({ data, loading }: ItemsTableProps) {
+export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [openRowId, setOpenRowId] = useState<string | null>(null);
@@ -57,6 +60,8 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
   const [serialsError, setSerialsError] = useState<string | null>(null);
   const [serials, setSerials] = useState<{ serial_number: string | null }[]>([]);
   const [serialsPartNumber, setSerialsPartNumber] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editItem, setEditItem] = useState<Item | null>(null);
 
   const handleViewSerials = async (partNumber: string) => {
     setOpenRowId(null);
@@ -87,46 +92,50 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
   };
 
   const handleExportCsv = () => {
-    const rows = table.getFilteredRowModel().rows;
-    const header = [
-      "part_number",
-      "description",
-      "uom",
-      "item_group_id",
-      "project_code",
-      "quantity",
-    ];
-    const csvRows = [header.join(",")];
-    rows.forEach((r) => {
-      const item = r.original as Item;
-      const itemGroupId = (item.item_group_id ?? "");
-      const values = [
-        item.part_number,
-        item.description,
-        item.uom,
-        String(itemGroupId),
-        item.project_code ?? "",
-        String(item.quantity),
+    try {
+      const rows = table.getFilteredRowModel().rows;
+      const header = [
+        "part_number",
+        "description",
+        "uom",
+        "item_group_id",
+        "project_code",
+        "quantity",
       ];
-      const escaped = values.map((v) => {
-        const s = String(v ?? "");
-        // Escape quotes and wrap if needed
-        if (s.includes("\"") || s.includes(",") || s.includes("\n")) {
-          return `"${s.replace(/\"/g, '""')}"`;
-        }
-        return s;
+      const csvRows = [header.join(",")];
+      rows.forEach((r) => {
+        const item = r.original as Item;
+        const itemGroupId = (item.item_group_id ?? "");
+        const values = [
+          item.part_number,
+          item.description,
+          item.uom,
+          String(itemGroupId),
+          item.project_code ?? "",
+          String(item.quantity),
+        ];
+        const escaped = values.map((v) => {
+          const s = String(v ?? "");
+          if (s.includes("\"") || s.includes(",") || s.includes("\n")) {
+            return `"${s.replace(/\"/g, '""')}"`;
+          }
+          return s;
+        });
+        csvRows.push(escaped.join(","));
       });
-      csvRows.push(escaped.join(","));
-    });
-    const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `items_export_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+      const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `items_export_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${rows.length} row(s) to CSV`);
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to export CSV");
+    }
   };
 
   const columns: ColumnDef<Item>[] = useMemo(
@@ -364,7 +373,7 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
                       <Eye className="mr-2 h-4 w-4" />
                       View Serial Numbers
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => console.log("Edit Details", row.original.part_number)} className="text-amber-600 focus:text-amber-700">
+                    <DropdownMenuItem onClick={() => { setEditItem(row.original as Item); setEditOpen(true); }} className="text-amber-600 focus:text-amber-700">
                       <Pencil className="mr-2 h-4 w-4" />
                       Edit Details
                     </DropdownMenuItem>
@@ -491,6 +500,24 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
           </Button>
         </div>
       </div>
+
+      {/* Edit Item Modal */}
+      <EditItemModal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        onItemUpdated={() => {
+          setEditOpen(false);
+          onItemUpdated?.();
+        }}
+        item={editItem ? {
+          part_number: editItem.part_number,
+          description: editItem.description,
+          uom: editItem.uom,
+          quantity: editItem.quantity,
+          item_group_id: (editItem as any).item_group_id ?? null,
+          project_code: (editItem as any).project_code ?? null,
+        } : null}
+      />
     </div>
   );
 }

@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 
 type Project = {
   project_code: string;
@@ -72,7 +73,6 @@ export default function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [newProjectCode, setNewProjectCode] = useState("");
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectStatus, setNewProjectStatus] = useState("ACTIVE");
 
@@ -230,8 +230,8 @@ export default function ProjectsPage() {
   const handleCreateProject = async () => {
     try {
       setCreateError(null);
-      if (!newProjectCode.trim() || !newProjectName.trim()) {
-        setCreateError("Project code and name are required");
+      if (!newProjectName.trim()) {
+        setCreateError("Project name is required");
         return;
       }
       setCreateBusy(true);
@@ -239,22 +239,23 @@ export default function ProjectsPage() {
       const { error } = await supabase
         .from("Projects")
         .insert({
-          project_code: Number(newProjectCode),
           project_name: newProjectName,
           project_status: newProjectStatus || "ACTIVE",
         });
       if (error) {
         setCreateError(error.message || "Failed to create project");
+        toast.error(error.message || "Failed to create project");
         setCreateBusy(false);
         return;
       }
-      setNewProjectCode("");
       setNewProjectName("");
       setNewProjectStatus("ACTIVE");
       await fetchProjects();
       setCreateBusy(false);
+      toast.success("Project created");
     } catch (e: any) {
       setCreateError(e?.message || "Unexpected error");
+      toast.error(e?.message || "Unexpected error");
       setCreateBusy(false);
     }
   };
@@ -269,13 +270,16 @@ export default function ProjectsPage() {
         .eq("project_code", project.project_code);
       if (error) {
         console.error("Failed to update project status", error);
+        toast.error(error.message || "Failed to update project status");
         return;
       }
       await fetchProjects();
       // Update selected project if it is the one toggled
       setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? { ...prev, project_status: nextStatus } : prev));
+      toast.success(`Project set ${nextStatus}`);
     } catch (e) {
       console.error("Unexpected error updating project status", e);
+      toast.error("Unexpected error updating project status");
     }
   };
 
@@ -338,13 +342,7 @@ export default function ProjectsPage() {
                 {createError && (
                   <div className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{createError}</div>
                 )}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                  <Input
-                    placeholder="Project Code"
-                    type="number"
-                    value={newProjectCode}
-                    onChange={(e) => setNewProjectCode(e.target.value)}
-                  />
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <Input
                     placeholder="Project Name"
                     value={newProjectName}

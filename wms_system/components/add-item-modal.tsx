@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 
 type AddItemModalProps = {
   open: boolean;
@@ -181,6 +182,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                   }
 
                   console.log("Item saved successfully:", data);
+                  toast.success("Item added successfully");
                   resetForm();
                   onClose();
                   onItemAdded?.();

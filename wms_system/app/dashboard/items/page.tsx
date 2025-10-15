@@ -12,6 +12,7 @@ import { AddItemModal } from "@/components/add-item-modal";
 import { ItemsTable } from "@/components/items-table";
 import { createClient } from "@/lib/supabase/client";
 import { Package } from "lucide-react";
+import { toast } from "sonner";
 
 type Item = {
   part_number: string;
@@ -152,7 +153,7 @@ export default function ItemsPage() {
               <p className="text-red-600">{error}</p>
             </div>
           ) : (
-            <ItemsTable data={items} loading={loading} />
+            <ItemsTable data={items} loading={loading} onItemUpdated={fetchItems} />
           )}
         </CardContent>
       </Card>
@@ -398,11 +399,13 @@ export default function ItemsPage() {
                                   .from("items")
                                   .update(updatePayload)
                                   .in("part_number", partNumbers);
-                                if (updError) { setBulkError(updError.message || "Failed to apply changes"); setBulkBusy(false); return; }
+                                if (updError) { setBulkError(updError.message || "Failed to apply changes"); setBulkBusy(false); toast.error(updError.message || "Failed to apply changes"); return; }
                                 await fetchItems();
+                                toast.success("Bulk field updates applied");
                                 setBulkBusy(false);
                               } catch (e: any) {
                                 setBulkError(e?.message || "Unexpected error");
+                                toast.error(e?.message || "Unexpected error");
                                 setBulkBusy(false);
                               }
                             }}
@@ -456,8 +459,10 @@ export default function ItemsPage() {
                                 )
                               );
                               await fetchItems();
+                              toast.success("Quantities saved");
                             } catch (e: any) {
                               setBulkError(e?.message || "Failed to save quantities");
+                              toast.error(e?.message || "Failed to save quantities");
                             } finally {
                               setBulkBusy(false);
                             }
@@ -500,6 +505,7 @@ export default function ItemsPage() {
                                     if (!file) return;
                                     setCsvBusy(true);
                                     const text = await file.text();
+                                    toast.info("Parsing CSV...");
                                     
                                     // Simple CSV parse
                                     const rows: string[][] = [];
@@ -602,8 +608,10 @@ export default function ItemsPage() {
                                     setCsvHeaders(header);
                                     setCsvRows(mapped);
                                     setCsvBusy(false);
+                                    toast.success(`Loaded ${mapped.length} row(s) from CSV`);
                                   } catch (err: any) {
                                     setCsvError(err?.message || "Failed to parse CSV");
+                                    toast.error(err?.message || "Failed to parse CSV");
                                     setCsvBusy(false);
                                   }
                                 }}
@@ -674,6 +682,7 @@ export default function ItemsPage() {
                                 if (row.item_group_name && nameToGroupId[row.item_group_name] === undefined) {
                                   setCsvError(`Item group "${row.item_group_name}" not found. Please create it first.`);
                                   setImportBusy(false);
+                                  toast.error(`Unknown item group: ${row.item_group_name}`);
                                   return;
                                 }
                               }
@@ -698,13 +707,16 @@ export default function ItemsPage() {
                                 if (insertErr) {
                                   if ((insertErr as any).code === '23505') {
                                     setCsvError(`Duplicate detected in batch starting at row ${i + 1}. ${insertErr.message || ''}`.trim());
+                                    toast.error("Duplicate items detected during import");
                                   } else {
                                     setCsvError(insertErr.message || "Failed to insert items");
+                                    toast.error(insertErr.message || "Failed to insert items");
                                   }
                                   setImportBusy(false);
                                   return;
                                 }
                                 setImportProgress((prev) => prev + batch.length);
+                                toast.message(`Imported ${Math.min(i + BATCH_SIZE, inserts.length)} / ${inserts.length}`);
                               }
 
                               // Clear and refresh
@@ -714,11 +726,13 @@ export default function ItemsPage() {
                               setImportBusy(false);
                               setImportProgress(0);
                               setImportTotal(0);
+                              toast.success("CSV import completed");
                             } catch (e: any) {
                               setCsvError(e?.message || "Unexpected error");
                               setImportBusy(false);
                               setImportProgress(0);
                               setImportTotal(0);
+                              toast.error(e?.message || "Unexpected error during import");
                             }
                           }}
                         >
