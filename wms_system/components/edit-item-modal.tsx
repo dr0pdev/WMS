@@ -1,0 +1,282 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Formik, Form, Field, ErrorMessage } from "formik";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { createClient } from "@/lib/supabase/client";
+import { toast } from "sonner";
+
+type EditItemModalProps = {
+  open: boolean;
+  onClose: () => void;
+  onItemUpdated?: () => void;
+  item: {
+    part_number: string;
+    description: string;
+    uom: string;
+    quantity: number;
+    item_group_id?: number | null;
+    project_code?: string | null;
+  } | null;
+};
+
+async function fetchItemGroups() {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("item_groups")
+    .select("item_group_id, name")
+    .order("name", { ascending: true });
+  if (error) {
+    console.error("Error fetching item groups:", error);
+    return [] as { item_group_id: number; name: string }[];
+  }
+  return (data as { item_group_id: number; name: string }[]) ?? [];
+}
+
+async function fetchProjects() {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("Projects")
+    .select("project_code, project_name, project_status")
+    .order("project_name", { ascending: true });
+  if (error) {
+    console.error("Error fetching projects:", error);
+    return [] as { project_code: string; project_name: string; project_status?: string }[];
+  }
+  return (data as { project_code: string; project_name: string; project_status?: string }[]) ?? [];
+}
+
+export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemModalProps) {
+  const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string }[]>([]);
+  const [projects, setProjects] = useState<{ project_code: string; project_name: string; project_status?: string }[]>([]);
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [generalError, setGeneralError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoadingGroups(true);
+        setGroupsError(null);
+        const groups = await fetchItemGroups();
+        if (!cancelled) setItemGroups(groups);
+      } catch (e: any) {
+        if (!cancelled) setGroupsError(e?.message || "Failed to load item groups");
+      } finally {
+        if (!cancelled) setLoadingGroups(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoadingProjects(true);
+        setProjectsError(null);
+        const projs = await fetchProjects();
+        if (!cancelled) setProjects(projs);
+      } catch (e: any) {
+        if (!cancelled) setProjectsError(e?.message || "Failed to load projects");
+      } finally {
+        if (!cancelled) setLoadingProjects(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open]);
+
+  if (!open || !item) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-lg">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <CardTitle>Edit Item</CardTitle>
+            <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+          </CardHeader>
+          <CardContent>
+            <Formik
+              enableReinitialize
+              initialValues={{
+                partNumber: item.part_number,
+                description: item.description,
+                unitOfMeasurement: item.uom,
+                quantity: String(item.quantity ?? 0),
+                itemGroupId: item.item_group_id ?? "",
+                projectCode: item.project_code ?? "",
+              }}
+              validate={(values) => {
+                const errors: Record<string, string> = {};
+                if (!values.description) errors.description = "Required";
+                if (!values.unitOfMeasurement) errors.unitOfMeasurement = "Required";
+                if (values.quantity === "" || Number.isNaN(Number(values.quantity)) || Number(values.quantity) < 0) {
+                  errors.quantity = "Must be a non-negative number";
+                }
+                return errors;
+              }}
+              onSubmit={async (values, { setSubmitting, setFieldError }) => {
+                try {
+                  setGeneralError(null);
+                  const supabase = await createClient();
+                  const payload: Record<string, any> = {
+                    description: values.description,
+                    uom: values.unitOfMeasurement,
+                    quantity: Number(values.quantity),
+                    project_code: values.projectCode || null,
+                  };
+                  if (values.itemGroupId === "" || values.itemGroupId === null) {
+                    payload.item_group_id = null;
+                  } else if (!Number.isNaN(Number(values.itemGroupId))) {
+                    payload.item_group_id = Number(values.itemGroupId);
+                  }
+
+                  const { error } = await supabase
+                    .from("items")
+                    .update(payload)
+                    .eq("part_number", item.part_number);
+
+                  if (error) {
+                    setGeneralError(error.message || "Failed to update item");
+                    return;
+                  }
+
+                  toast.success("Item updated successfully");
+                  onClose();
+                  onItemUpdated?.();
+                } catch (e: any) {
+                  setGeneralError(e?.message || "Unexpected error");
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            >
+              {({ isSubmitting, values }) => (
+                <Form className="space-y-6">
+                  {generalError && (
+                    <div className="p-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded-md">
+                      {generalError}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <Label htmlFor="partNumber">Part Number</Label>
+                    <Field id="partNumber" name="partNumber" as={Input} disabled />
+                    <p className="text-xs text-muted-foreground">Part number cannot be changed</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="description">Description</Label>
+                    <Field id="description" name="description" as={Input} />
+                    <ErrorMessage name="description" component="p" className="text-sm text-red-600" />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <Label htmlFor="unitOfMeasurement">Unit of Measurement</Label>
+                      <Field id="unitOfMeasurement" name="unitOfMeasurement" as={Input} />
+                      <ErrorMessage name="unitOfMeasurement" component="p" className="text-sm text-red-600" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="quantity">Quantity</Label>
+                      <Field id="quantity" name="quantity" as={Input} type="number" min="0" />
+                      <ErrorMessage name="quantity" component="p" className="text-sm text-red-600" />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <Label htmlFor="itemGroupId">Item Group</Label>
+                      <Field
+                        id="itemGroupId"
+                        name="itemGroupId"
+                        as="select"
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <option value="">
+                          {loadingGroups ? "Loading..." : "Unset / Select item group"}
+                        </option>
+                        {itemGroups.map((g) => (
+                          <option key={g.item_group_id} value={g.item_group_id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </Field>
+                      {groupsError && (
+                        <p className="text-sm text-red-600">{groupsError}</p>
+                      )}
+                      <div className="pt-1 text-xs text-muted-foreground">
+                        Current:
+                        <span className="ml-2 inline-flex items-center rounded bg-blue-100 px-2 py-0.5 font-medium text-blue-800">
+                          {(() => {
+                            const gid = values.itemGroupId as any;
+                            const name = itemGroups.find((g) => String(g.item_group_id) === String(gid))?.name;
+                            return name || "None";
+                          })()}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="projectCode">Project</Label>
+                      <Field
+                        id="projectCode"
+                        name="projectCode"
+                        as="select"
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <option value="">
+                          {loadingProjects ? "Loading..." : "Unset / Select project"}
+                        </option>
+                        {projects.map((p) => (
+                          <option key={p.project_code} value={p.project_code}>
+                            {p.project_name}
+                          </option>
+                        ))}
+                      </Field>
+                      {projectsError && (
+                        <p className="text-sm text-red-600">{projectsError}</p>
+                      )}
+                      <div className="pt-1 text-xs text-muted-foreground">
+                        Current:
+                        <span className="ml-2 inline-flex items-center rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+                          {(() => {
+                            const code = values.projectCode as any;
+                            const name = projects.find((p) => String(p.project_code) === String(code))?.project_name;
+                            return name || "None";
+                          })()}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <Button type="submit" disabled={isSubmitting}>
+                      {isSubmitting ? "Saving..." : "Save Changes"}
+                    </Button>
+                    <Button type="button" variant="outline" onClick={onClose}>
+                      Cancel
+                    </Button>
+                  </div>
+                </Form>
+              )}
+            </Formik>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+export default EditItemModal;
+
+

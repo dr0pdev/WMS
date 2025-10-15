@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Package, Truck, FileText, FolderKanban, Plus, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { AddItemModal } from "@/components/add-item-modal";
+import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { createClient } from "@/lib/supabase/client";
 
 export default function DashboardPage() {
@@ -16,6 +17,10 @@ export default function DashboardPage() {
   const [totalReceipts, setTotalReceipts] = useState(0);
   const [totalIssues, setTotalIssues] = useState(0);
   const [totalProjects, setTotalProjects] = useState(0);
+  const [recentReceipts, setRecentReceipts] = useState<Array<{ receipt_id: number; created_at: string; po_number: string | null; vendor_id: number | null; vendor_name: string | null }>>([]);
+  const [recentError, setRecentError] = useState<string | null>(null);
+  const [viewOpen, setViewOpen] = useState(false);
+  const [viewId, setViewId] = useState<number | null>(null);
 
   const refreshCounts = () => {
     // Reset the groups loaded state to force reload
@@ -57,6 +62,51 @@ export default function DashboardPage() {
     return () => {
       isCancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    let isCancelled = false;
+    (async () => {
+      try {
+        setRecentError(null);
+        const supabase = await createClient();
+        // Fetch recent headers with vendor_id
+        const { data: headers, error: hdrErr } = await supabase
+          .from("ReceiptHeaders")
+          .select("receipt_id, created_at, po_number, vendor_id")
+          .order("created_at", { ascending: false })
+          .limit(5);
+        if (hdrErr) throw hdrErr;
+
+        const headerRows = (headers as any[] | null) ?? [];
+        const vendorIds = Array.from(new Set(headerRows.map(r => r.vendor_id).filter((v: any) => v !== null)));
+
+        let vendorIdToName: Record<string, string> = {};
+        if (vendorIds.length) {
+          const { data: vendors, error: vErr } = await supabase
+            .from("Vendors")
+            .select("vendor_id, vendor_name")
+            .in("vendor_id", vendorIds as any);
+          if (vErr) throw vErr;
+          vendorIdToName = Object.fromEntries(
+            (vendors as any[]).map(v => [String(v.vendor_id), v.vendor_name])
+          );
+        }
+
+        if (!isCancelled) {
+          setRecentReceipts(headerRows.map(r => ({
+            receipt_id: r.receipt_id,
+            created_at: r.created_at,
+            po_number: r.po_number ?? null,
+            vendor_id: r.vendor_id ?? null,
+            vendor_name: r.vendor_id != null ? (vendorIdToName[String(r.vendor_id)] ?? null) : null,
+          })));
+        }
+      } catch (e: any) {
+        if (!isCancelled) setRecentError(e?.message || "Failed to load recent receipts");
+      }
+    })();
+    return () => { isCancelled = true; };
   }, []);
   return (
     <div className="space-y-6">
@@ -177,9 +227,26 @@ export default function DashboardPage() {
             </Button>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-muted-foreground">
-              No recent receipts to display
-            </p>
+            {recentError ? (
+              <p className="text-sm text-red-600">{recentError}</p>
+            ) : recentReceipts.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No recent receipts to display</p>
+            ) : (
+              <div className="space-y-2">
+                {recentReceipts.map(r => (
+                  <div key={r.receipt_id} className="flex items-center justify-between text-sm cursor-pointer" onClick={() => { setViewId(r.receipt_id); setViewOpen(true); }}>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">#{r.receipt_id}</span>
+                      <span className="text-muted-foreground">{r.po_number || "—"}</span>
+                    </div>
+                    <div className="flex items-center gap-3 text-muted-foreground">
+                      <span>{r.vendor_name || "Unknown vendor"}</span>
+                      <span>{new Date(r.created_at).toLocaleDateString()}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -205,6 +272,7 @@ export default function DashboardPage() {
         onClose={() => setShowAddItem(false)} 
         onItemAdded={refreshCounts}
       />
+      <ReceiptViewModal open={viewOpen} onClose={() => setViewOpen(false)} receiptId={viewId} />
     </div>
   );
 }

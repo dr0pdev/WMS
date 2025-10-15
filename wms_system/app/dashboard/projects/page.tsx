@@ -43,9 +43,7 @@ type ProjectReceipt = {
   items: {
     description: string;
   } | null;
-  Vendors: {
-    vendor_name: string;
-  } | null;
+  vendor_name?: string | null;
 };
 
 type ProjectIssue = {
@@ -138,30 +136,45 @@ export default function ProjectsPage() {
       const supabase = await createClient();
       
       const { data, error } = await supabase
-        .from("Receipts")
+        .from("ReceiptLines")
         .select(`
           receipt_id,
-          po_number,
-          po_type,
           part_number,
-          vendor_id,
           quantity,
-          igp_number,
-          items!part_number (
-            description
+          ReceiptHeaders:ReceiptHeaders!inner (
+            po_number,
+            po_type,
+            project_code,
+            vendor_id,
+            igp_number,
+            Vendors:Vendors (
+              vendor_name
+            )
           ),
-          Vendors!vendor_id (
-            vendor_name
+          items:items!part_number (
+            description
           )
         `)
-        .eq("project_code", projectCode)
+        .eq("ReceiptHeaders.project_code", projectCode)
         .order("receipt_id", { ascending: false });
 
       if (error) {
         throw error;
       }
 
-      setProjectReceipts((data || []) as unknown as ProjectReceipt[]);
+      const rows = (data as any[] | null) ?? [];
+      const mapped: ProjectReceipt[] = rows.map((r) => ({
+        receipt_id: r.receipt_id,
+        po_number: r.ReceiptHeaders?.po_number ?? null,
+        po_type: r.ReceiptHeaders?.po_type ?? "",
+        part_number: r.part_number ?? "",
+        vendor_id: r.ReceiptHeaders?.vendor_id ?? null,
+        quantity: r.quantity ?? 0,
+        igp_number: r.ReceiptHeaders?.igp_number ?? null,
+        items: r.items ?? null,
+        vendor_name: r.ReceiptHeaders?.Vendors?.vendor_name ?? null,
+      }));
+      setProjectReceipts(mapped);
     } catch (err: any) {
       console.error("Error fetching project receipts:", err);
       setProjectReceipts([]);

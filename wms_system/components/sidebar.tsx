@@ -63,6 +63,11 @@ export function Sidebar({ className }: SidebarProps) {
     };
   }, []);
 
+  // Auto-collapse sidebar when route changes
+  useEffect(() => {
+    setIsOpen(false);
+  }, [pathname]);
+
   return (
     <>
       {/* Toggle Button */}
