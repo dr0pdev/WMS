@@ -37,6 +37,7 @@ type Item = {
   uom: string;
   quantity: number;
   project_code?: string | null;
+  item_group_id?: number | null;
   item_groups: {
     name: string;
   } | null;
@@ -91,19 +92,19 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
       "part_number",
       "description",
       "uom",
-      "item_group",
+      "item_group_id",
       "project_code",
       "quantity",
     ];
     const csvRows = [header.join(",")];
     rows.forEach((r) => {
       const item = r.original as Item;
-      const itemGroupName = item.item_groups?.name ?? "";
+      const itemGroupId = (item.item_group_id ?? "");
       const values = [
         item.part_number,
         item.description,
         item.uom,
-        itemGroupName,
+        String(itemGroupId),
         item.project_code ?? "",
         String(item.quantity),
       ];
@@ -474,16 +475,16 @@ export function ItemsTable({ data, loading }: ItemsTableProps) {
             Page {table.getState().pagination.pageIndex + 1} of{" "}
             {table.getPageCount()}
           </div>
-          <Button
+          <div><Button
             variant="outline"
             size="sm"
             onClick={() => table.nextPage()}
-            disabled={!table.getCanNextPage()}
+
           >
             Next
             <ChevronRight className="h-4 w-4" />
           </Button>
-        </div>
+        </div></div>
         <div className="absolute right-0">
           <Button variant="outline" size="sm" onClick={handleExportCsv}>
             Export CSV

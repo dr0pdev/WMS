@@ -53,6 +53,8 @@ export default function ItemsPage() {
   const [csvRows, setCsvRows] = useState<any[]>([]);
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [importBusy, setImportBusy] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [importTotal, setImportTotal] = useState(0);
 
   const fetchItems = async () => {
     try {
@@ -658,44 +660,51 @@ export default function ItemsPage() {
                             try {
                               setCsvError(null);
                               setImportBusy(true);
+                              setImportProgress(0);
+                              setImportTotal(csvRows.length);
                               const supabase = await createClient();
                               
-                              // Process each row
-                              for (const row of csvRows) {
-                                // Find item group by name
-                                let itemGroupId = null;
-                                if (row.item_group_name) {
-                                  const group = itemGroups.find(g => g.name === row.item_group_name);
-                                  if (group) {
-                                    itemGroupId = group.item_group_id;
-                                  } else {
-                                    setCsvError(`Item group "${row.item_group_name}" not found. Please create it first.`);
-                                    setImportBusy(false);
-                                    return;
-                                  }
-                                }
+                              // Precompute item group map
+                              const nameToGroupId: Record<string, number> = Object.fromEntries(
+                                itemGroups.map((g) => [g.name, g.item_group_id])
+                              );
 
-                                // Insert item
+                              // Validate item groups up-front (fail fast)
+                              for (const row of csvRows) {
+                                if (row.item_group_name && nameToGroupId[row.item_group_name] === undefined) {
+                                  setCsvError(`Item group "${row.item_group_name}" not found. Please create it first.`);
+                                  setImportBusy(false);
+                                  return;
+                                }
+                              }
+
+                              // Build inserts array
+                              const inserts = csvRows.map((row) => ({
+                                part_number: row.part_number,
+                                description: row.description,
+                                uom: row.uom,
+                                quantity: row.quantity,
+                                item_group_id: row.item_group_name ? nameToGroupId[row.item_group_name] ?? null : null,
+                                project_code: row.project_code || null,
+                              }));
+
+                              // Batch insert for performance
+                              const BATCH_SIZE = 300;
+                              for (let i = 0; i < inserts.length; i += BATCH_SIZE) {
+                                const batch = inserts.slice(i, i + BATCH_SIZE);
                                 const { error: insertErr } = await supabase
                                   .from("items")
-                                  .insert({
-                                    part_number: row.part_number,
-                                    description: row.description,
-                                    uom: row.uom,
-                                    quantity: row.quantity,
-                                    item_group_id: itemGroupId,
-                                    project_code: row.project_code || null,
-                                  });
-
+                                  .insert(batch);
                                 if (insertErr) {
-                                  if (insertErr.code === '23505') {
-                                    setCsvError(`Part number "${row.part_number}" already exists`);
+                                  if ((insertErr as any).code === '23505') {
+                                    setCsvError(`Duplicate detected in batch starting at row ${i + 1}. ${insertErr.message || ''}`.trim());
                                   } else {
                                     setCsvError(insertErr.message || "Failed to insert items");
                                   }
                                   setImportBusy(false);
                                   return;
                                 }
+                                setImportProgress((prev) => prev + batch.length);
                               }
 
                               // Clear and refresh
@@ -703,13 +712,17 @@ export default function ItemsPage() {
                               setCsvHeaders([]);
                               await fetchItems();
                               setImportBusy(false);
+                              setImportProgress(0);
+                              setImportTotal(0);
                             } catch (e: any) {
                               setCsvError(e?.message || "Unexpected error");
                               setImportBusy(false);
+                              setImportProgress(0);
+                              setImportTotal(0);
                             }
                           }}
                         >
-                          {importBusy ? "Importing..." : "Add All Items"}
+                          {importBusy ? `Importing... ${importProgress}/${importTotal}` : "Add All Items"}
                         </Button>
                       </div>
                     </div>

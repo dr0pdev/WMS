@@ -13,6 +13,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 
 type Project = {
   project_code: string;
@@ -69,6 +70,11 @@ export default function ProjectsPage() {
   const [receiptsLoading, setReceiptsLoading] = useState(false);
   const [issuesLoading, setIssuesLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [newProjectCode, setNewProjectCode] = useState("");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectStatus, setNewProjectStatus] = useState("ACTIVE");
 
   const fetchProjects = async () => {
     try {
@@ -221,12 +227,190 @@ export default function ProjectsPage() {
     // This will open a modal or form to edit item details
   };
 
+  const handleCreateProject = async () => {
+    try {
+      setCreateError(null);
+      if (!newProjectCode.trim() || !newProjectName.trim()) {
+        setCreateError("Project code and name are required");
+        return;
+      }
+      setCreateBusy(true);
+      const supabase = await createClient();
+      const { error } = await supabase
+        .from("Projects")
+        .insert({
+          project_code: Number(newProjectCode),
+          project_name: newProjectName,
+          project_status: newProjectStatus || "ACTIVE",
+        });
+      if (error) {
+        setCreateError(error.message || "Failed to create project");
+        setCreateBusy(false);
+        return;
+      }
+      setNewProjectCode("");
+      setNewProjectName("");
+      setNewProjectStatus("ACTIVE");
+      await fetchProjects();
+      setCreateBusy(false);
+    } catch (e: any) {
+      setCreateError(e?.message || "Unexpected error");
+      setCreateBusy(false);
+    }
+  };
+
+  const handleToggleProjectStatus = async (project: Project) => {
+    try {
+      const nextStatus = project.project_status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+      const supabase = await createClient();
+      const { error } = await supabase
+        .from("Projects")
+        .update({ project_status: nextStatus })
+        .eq("project_code", project.project_code);
+      if (error) {
+        console.error("Failed to update project status", error);
+        return;
+      }
+      await fetchProjects();
+      // Update selected project if it is the one toggled
+      setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? { ...prev, project_status: nextStatus } : prev));
+    } catch (e) {
+      console.error("Unexpected error updating project status", e);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Projects</h1>
         <p className="text-muted-foreground">Select a project to view its items</p>
       </div>
+
+      {/* Project Management Tabs (global) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Project Management</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Tabs defaultValue="view" className="w-full">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="view">View Projects</TabsTrigger>
+              <TabsTrigger value="manage">Manage Projects</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="view" className="mt-6">
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Project Code</TableHead>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {projects.map((p) => (
+                      <TableRow key={p.project_code}>
+                        <TableCell className="font-medium">{p.project_code}</TableCell>
+                        <TableCell>{p.project_name}</TableCell>
+                        <TableCell>
+                          <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
+                            {p.project_status}
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!projects.length && (
+                      <TableRow>
+                        <TableCell colSpan={3} className="h-24 text-center text-sm text-muted-foreground">
+                          No projects found.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="manage" className="mt-6 space-y-6">
+              <div className="rounded-md border p-4 space-y-3">
+                <div className="text-sm font-medium">Create New Project</div>
+                {createError && (
+                  <div className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{createError}</div>
+                )}
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <Input
+                    placeholder="Project Code"
+                    type="number"
+                    value={newProjectCode}
+                    onChange={(e) => setNewProjectCode(e.target.value)}
+                  />
+                  <Input
+                    placeholder="Project Name"
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                  />
+                  <select
+                    className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={newProjectStatus}
+                    onChange={(e) => setNewProjectStatus(e.target.value)}
+                  >
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="INACTIVE">INACTIVE</option>
+                  </select>
+                  <Button onClick={handleCreateProject} disabled={createBusy}>
+                    {createBusy ? "Creating..." : "Create Project"}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Project Code</TableHead>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="w-[160px]">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {projects.map((p) => (
+                      <TableRow key={p.project_code}>
+                        <TableCell className="font-medium">{p.project_code}</TableCell>
+                        <TableCell>{p.project_name}</TableCell>
+                        <TableCell>
+                          <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
+                            {p.project_status}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleToggleProjectStatus(p)}
+                            >
+                              {p.project_status === "ACTIVE" ? "Set INACTIVE" : "Set ACTIVE"}
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!projects.length && (
+                      <TableRow>
+                        <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
+                          No projects found.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </TabsContent>
+          </Tabs>
+        </CardContent>
+      </Card>
 
       {/* Project Selector */}
       <Card>
@@ -460,6 +644,7 @@ export default function ProjectsPage() {
                   </div>
                 )}
               </TabsContent>
+
             </Tabs>
           </CardContent>
         </Card>
