@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Plus, ArrowUpDown } from "lucide-react";
+import { Plus, ArrowUpDown, Printer } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
+import { AddReceiptModal } from "@/components/add-receipt-modal";
 
 type ReceiptHeaderRow = {
   receipt_id: number;
@@ -28,6 +29,7 @@ export default function ReceiptsPage() {
   const [sortAsc, setSortAsc] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,7 +95,7 @@ export default function ReceiptsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button>
+          <Button onClick={() => setAddOpen(true)}>
             <Plus className="mr-2 h-4 w-4" />
             New Receipt
           </Button>
@@ -150,6 +152,7 @@ export default function ReceiptsPage() {
                         <TableHead>Vendor</TableHead>
                         <TableHead>IGP Number</TableHead>
                         <TableHead>Notes</TableHead>
+                        <TableHead className="w-[50px]"></TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -164,11 +167,16 @@ export default function ReceiptsPage() {
                             <TableCell>{r.vendor_name || ""}</TableCell>
                             <TableCell>{r.igp_number || ""}</TableCell>
                             <TableCell className="max-w-[240px] truncate" title={r.notes || ""}>{r.notes || ""}</TableCell>
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                              <Button variant="outline" size="icon" className="h-8 w-8" title="Print">
+                                <Printer className="h-4 w-4" />
+                              </Button>
+                            </TableCell>
                           </TableRow>
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                          <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
                             No receipts found.
                           </TableCell>
                         </TableRow>
@@ -189,6 +197,12 @@ export default function ReceiptsPage() {
       </Card>
 
       <ReceiptViewModal open={viewOpen} onClose={() => setViewOpen(false)} receiptId={viewId} />
+      <AddReceiptModal open={addOpen} onClose={() => setAddOpen(false)} onReceiptAdded={() => {
+        // reload list
+        // trigger effect by flipping sort state quickly
+        setSortAsc((v) => !v);
+        setTimeout(() => setSortAsc((v) => !v), 0);
+      }} />
     </div>
   );
 }

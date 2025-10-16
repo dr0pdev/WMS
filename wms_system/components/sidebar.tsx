@@ -83,7 +83,9 @@ export function Sidebar({ className }: SidebarProps) {
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed left-0 top-0 h-screen bg-card border-r transition-all duration-300 z-40",
+          "fixed left-0 top-0 h-screen border-r transition-all duration-300 z-40",
+          // Aero / glassmorphism effect
+          "bg-card/60 backdrop-blur-md supports-[backdrop-filter]:bg-card/60 supports-[backdrop-filter]:backdrop-blur-md",
           isOpen ? "w-64" : "w-0 overflow-hidden",
           className
         )}
@@ -121,29 +123,9 @@ export function Sidebar({ className }: SidebarProps) {
             })}
           </nav>
 
-          {/* Footer */}
+          {/* Footer (empty to remove backend status from sidebar) */}
           <div className="py-4 border-t space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">Backend</span>
-              <div className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    "inline-block h-2.5 w-2.5 rounded-full",
-                    backendOk === null && "bg-muted",
-                    backendOk === true && "bg-green-500",
-                    backendOk === false && "bg-red-500",
-                  )}
-                  aria-label={backendOk === true ? "Online" : backendOk === false ? "Offline" : "Checking"}
-                />
-                <span className="text-muted-foreground">
-                  {backendOk === null ? "Checking..." : backendOk ? "Online" : "Offline"}
-                  {lastChecked ? ` · ${lastChecked}` : ""}
-                </span>
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground text-center">
-              © WMS
-            </p>
+            <p className="text-xs text-muted-foreground text-center">© WMS</p>
           </div>
         </div>
       </aside>

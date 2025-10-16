@@ -28,6 +28,7 @@ type Line = {
   part_number: string | null;
   quantity: number | null;
   description: string | null;
+  serials?: string[];
 };
 
 export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalProps) {
@@ -53,7 +54,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             .maybeSingle(),
           supabase
             .from("ReceiptLines")
-            .select(`receipt_line_id, part_number, quantity, items:items!part_number ( description )`)
+            .select(`receipt_line_id, part_number, quantity`)
             .eq("receipt_id", receiptId)
             .order("receipt_line_id", { ascending: true }),
         ]);
@@ -72,11 +73,38 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             vendor_name: h?.Vendors?.vendor_name ?? null,
           } : null);
           const rows = (ln as any[] | null) ?? [];
+          const partNumbers = Array.from(new Set(rows.map(r => r.part_number).filter((p: any) => p)));
+          let partToDesc: Record<string, string> = {};
+          if (partNumbers.length) {
+            const { data: itemsData, error: itemsErr } = await supabase
+              .from("items")
+              .select("part_number, description")
+              .in("part_number", partNumbers as any);
+            if (itemsErr) throw itemsErr;
+            partToDesc = Object.fromEntries(((itemsData as any[]) || []).map(it => [String(it.part_number), it.description]));
+          }
+          // Fetch serials for these part numbers for this receipt
+          let serialsByPart: Record<string, string[]> = {};
+          if (rows.length) {
+            const { data: serialsData, error: serialsErr } = await supabase
+              .from("item_serials")
+              .select("part_number, serial_number")
+              .eq("receipt_id", receiptId)
+              .in("part_number", partNumbers as any);
+            if (serialsErr) throw serialsErr;
+            for (const s of (serialsData as any[]) || []) {
+              const key = String(s.part_number);
+              if (!serialsByPart[key]) serialsByPart[key] = [];
+              serialsByPart[key].push(s.serial_number);
+            }
+          }
+
           setLines(rows.map(r => ({
             receipt_line_id: r.receipt_line_id,
             part_number: r.part_number ?? null,
             quantity: r.quantity ?? null,
-            description: r.items?.description ?? null,
+            description: r.part_number ? (partToDesc[String(r.part_number)] ?? null) : null,
+            serials: r.part_number ? (serialsByPart[String(r.part_number)] || []) : [],
           })));
         }
       } catch (e: any) {
@@ -146,6 +174,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
                         <TableHead>Part Number</TableHead>
                         <TableHead>Description</TableHead>
                         <TableHead className="text-right">Quantity</TableHead>
+                        <TableHead>Serials</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -155,6 +184,17 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
                             <TableCell className="font-medium">{ln.part_number || ""}</TableCell>
                             <TableCell>{ln.description || ""}</TableCell>
                             <TableCell className="text-right">{ln.quantity ?? ""}</TableCell>
+                            <TableCell>
+                              {ln.serials && ln.serials.length ? (
+                                <div className="flex flex-wrap gap-1 text-xs">
+                                  {ln.serials.map((s, i) => (
+                                    <span key={i} className="rounded bg-muted px-1.5 py-0.5">{s}</span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )}
+                            </TableCell>
                           </TableRow>
                         ))
                       ) : (

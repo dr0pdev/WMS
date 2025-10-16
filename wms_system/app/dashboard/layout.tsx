@@ -3,6 +3,7 @@ import { LogoutButton } from "@/components/logout-button";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
+import { BackendStatus } from "@/components/backend-status";
 
 export default async function DashboardLayout({
   children,
@@ -32,6 +33,8 @@ export default async function DashboardLayout({
             </div>
             
             <div className="flex items-center gap-4">
+              {/* Backend status indicator */}
+              <BackendStatus />
               <span className="text-sm text-muted-foreground">
                 {user.email}
               </span>

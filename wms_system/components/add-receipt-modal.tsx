@@ -1,0 +1,302 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Checkbox } from "@/components/ui/checkbox";
+import { createClient } from "@/lib/supabase/client";
+import { toast } from "sonner";
+
+type AddReceiptModalProps = {
+  open: boolean;
+  onClose: () => void;
+  onReceiptAdded?: () => void;
+};
+
+type LineDraft = {
+  key: string; // local key
+  part_number: string;
+  description: string;
+  uom: string;
+  quantity: string; // as text
+  hasSerials?: boolean;
+  serialsText?: string; // newline or comma separated
+};
+
+export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptModalProps) {
+  const [poNumber, setPoNumber] = useState("");
+  const [poType, setPoType] = useState("");
+  const [projectCode, setProjectCode] = useState("");
+  const [vendorId, setVendorId] = useState("");
+  const [igpNumber, setIgpNumber] = useState("");
+  const [notes, setNotes] = useState("");
+
+  const [lines, setLines] = useState<LineDraft[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    // initialize a single empty line
+    setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", hasSerials: false, serialsText: "" }]);
+    setError(null);
+    setBusy(false);
+    setPoNumber("");
+    setPoType("");
+    setProjectCode("");
+    setVendorId("");
+    setIgpNumber("");
+    setNotes("");
+  }, [open]);
+
+  const canSubmit = useMemo(() => {
+    if (busy) return false;
+    if (!vendorId) return false;
+    // at least one valid line
+    return lines.some(l => l.part_number && l.quantity !== "" && !Number.isNaN(Number(l.quantity)) && Number(l.quantity) > 0);
+  }, [busy, vendorId, lines]);
+
+  const handleAddLine = () => {
+    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", hasSerials: false, serialsText: "" }]);
+  };
+
+  const handleRemoveLine = (key: string) => {
+    setLines(prev => prev.length > 1 ? prev.filter(l => l.key !== key) : prev);
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-3xl">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <CardTitle>New Receipt</CardTitle>
+            <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+          </CardHeader>
+          <CardContent>
+            {error && (
+              <div className="mb-3 rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+              <div className="space-y-1">
+                <Label htmlFor="poNumber">PO Number</Label>
+                <Input id="poNumber" value={poNumber} onChange={(e) => setPoNumber(e.target.value)} placeholder="PO-12345" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="poType">PO Type</Label>
+                <Input id="poType" value={poType} onChange={(e) => setPoType(e.target.value)} placeholder="e.g., STANDARD" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="projectCode">Project Code</Label>
+                <Input id="projectCode" value={projectCode} onChange={(e) => setProjectCode(e.target.value)} placeholder="optional" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="vendorId">Vendor ID</Label>
+                <Input id="vendorId" value={vendorId} onChange={(e) => setVendorId(e.target.value)} placeholder="required" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="igpNumber">IGP Number</Label>
+                <Input id="igpNumber" value={igpNumber} onChange={(e) => setIgpNumber(e.target.value)} placeholder="optional" />
+              </div>
+              <div className="space-y-1 md:col-span-3">
+                <Label htmlFor="notes">Notes</Label>
+                <Input id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="optional" />
+              </div>
+            </div>
+
+            <div className="rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[200px]">Part Number</TableHead>
+                    <TableHead>Description</TableHead>
+                    <TableHead className="w-[140px]">UOM</TableHead>
+                    <TableHead className="w-[140px] text-right">Quantity</TableHead>
+                    <TableHead className="w-[120px] text-center">Has Serials</TableHead>
+                    <TableHead className="w-[280px]">Serial Numbers</TableHead>
+                    <TableHead className="w-[80px]"></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {lines.map((ln, idx) => (
+                    <TableRow key={ln.key}>
+                      <TableCell>
+                        <Input value={ln.part_number} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, part_number: e.target.value } : l))} placeholder="e.g. PN-1001" />
+                      </TableCell>
+                      <TableCell>
+                        <Input value={ln.description} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, description: e.target.value } : l))} placeholder="description" />
+                      </TableCell>
+                      <TableCell>
+                        <Input value={ln.uom} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, uom: e.target.value } : l))} placeholder="e.g. pcs" />
+                      </TableCell>
+                      <TableCell>
+                        <Input type="number" min="0" className="text-right" value={ln.quantity} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, quantity: e.target.value } : l))} placeholder="0" />
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Checkbox checked={!!ln.hasSerials} onCheckedChange={(val) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, hasSerials: Boolean(val) } : l))} />
+                      </TableCell>
+                      <TableCell>
+                        {ln.hasSerials ? (
+                          <textarea
+                            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                            rows={2}
+                            placeholder="Enter serials separated by new lines or commas"
+                            value={ln.serialsText || ""}
+                            onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, serialsText: e.target.value } : l))}
+                          />
+                        ) : (
+                          <div className="text-xs text-muted-foreground">—</div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button variant="outline" size="sm" onClick={() => handleRemoveLine(ln.key)} disabled={lines.length === 1}>Remove</Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-right">
+                      <Button variant="outline" size="sm" onClick={handleAddLine}>Add Line</Button>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <Button variant="outline" onClick={onClose}>Cancel</Button>
+              <Button disabled={!canSubmit} onClick={async () => {
+                try {
+                  setError(null);
+                  setBusy(true);
+                  const supabase = await createClient();
+                  // Insert header
+                  const { data: hdrIns, error: hdrErr } = await supabase
+                    .from("ReceiptHeaders")
+                    .insert({
+                      po_number: poNumber || null,
+                      po_type: poType || null,
+                      project_code: projectCode ? Number(projectCode) : null,
+                      vendor_id: vendorId ? Number(vendorId) : null,
+                      igp_number: igpNumber || null,
+                      notes: notes || null,
+                    })
+                    .select("receipt_id")
+                    .single();
+                  if (hdrErr) { setError(hdrErr.message || "Failed to create receipt header"); setBusy(false); toast.error(hdrErr.message || "Failed to create receipt header"); return; }
+                  const receiptId = hdrIns?.receipt_id as number;
+
+                  // Prepare lines (filter valid)
+                  const validLines = lines
+                    .map(l => ({
+                      part_number: l.part_number.trim(),
+                      description: l.description.trim(),
+                      uom: l.uom.trim(),
+                      quantity: Number(l.quantity),
+                      hasSerials: !!l.hasSerials,
+                      serials: (l.serialsText || "").split(/\r?\n|,/g).map(s => s.trim()).filter(s => s.length > 0),
+                    }))
+                    .filter(l => l.part_number && !Number.isNaN(l.quantity) && l.quantity > 0);
+
+                  if (validLines.length === 0) { setBusy(false); toast.message("Receipt created with no lines"); onClose(); onReceiptAdded?.(); return; }
+
+                  // Validate serials counts and duplicates
+                  for (const l of validLines) {
+                    if (l.hasSerials) {
+                      const unique = Array.from(new Set(l.serials));
+                      if (unique.length !== l.serials.length) {
+                        setError(`Duplicate serials detected for ${l.part_number}`);
+                        toast.error(`Duplicate serials for ${l.part_number}`);
+                        setBusy(false);
+                        return;
+                      }
+                      if (l.serials.length !== l.quantity) {
+                        setError(`Serial count (${l.serials.length}) must equal quantity (${l.quantity}) for ${l.part_number}`);
+                        toast.error(`Serials count must equal quantity for ${l.part_number}`);
+                        setBusy(false);
+                        return;
+                      }
+                    }
+                  }
+
+                  // Upsert/update items quantities BEFORE inserting lines to satisfy FK
+                  for (const v of validLines) {
+                    // Check existing item
+                    const { data: existing, error: exErr } = await supabase
+                      .from("items")
+                      .select("part_number, quantity")
+                      .eq("part_number", v.part_number)
+                      .maybeSingle();
+                    if (exErr) { setError(exErr.message || "Failed to read items"); setBusy(false); toast.error(exErr.message || "Failed to read items"); return; }
+                    if (existing) {
+                      const newQty = (existing.quantity ?? 0) + v.quantity;
+                      const { error: updErr } = await supabase
+                        .from("items")
+                        .update({ quantity: newQty })
+                        .eq("part_number", v.part_number);
+                      if (updErr) { setError(updErr.message || "Failed to update item quantity"); setBusy(false); toast.error(updErr.message || "Failed to update item quantity"); return; }
+                    } else {
+                      const { error: insErr } = await supabase
+                        .from("items")
+                        .insert({
+                          part_number: v.part_number,
+                          description: v.description || v.part_number,
+                          uom: v.uom || "pcs",
+                          quantity: v.quantity,
+                          item_group_id: null,
+                          project_code: projectCode ? Number(projectCode) : null,
+                        });
+                      if (insErr) { setError(insErr.message || "Failed to create new item"); setBusy(false); toast.error(insErr.message || "Failed to create new item"); return; }
+                    }
+                  }
+
+                  // Insert receipt lines AFTER items exist
+                  const { error: linesErr } = await supabase
+                    .from("ReceiptLines")
+                    .insert(validLines.map(v => ({ receipt_id: receiptId, part_number: v.part_number, quantity: v.quantity })));
+                  if (linesErr) { setError(linesErr.message || "Failed to insert receipt lines"); setBusy(false); toast.error(linesErr.message || "Failed to insert receipt lines"); return; }
+
+                  // Insert item serials for lines that have them
+                  const serialRows = validLines
+                    .filter(v => v.hasSerials && v.serials.length > 0)
+                    .flatMap(v => v.serials.map(sn => ({
+                      part_number: v.part_number,
+                      serial_number: sn,
+                      project_code: projectCode ? Number(projectCode) : null,
+                      receipt_id: receiptId,
+                    })));
+                  if (serialRows.length) {
+                    // Optional: chunk if too many
+                    const BATCH = 500;
+                    for (let i = 0; i < serialRows.length; i += BATCH) {
+                      const chunk = serialRows.slice(i, i + BATCH);
+                      const { error: serErr } = await supabase.from("item_serials").insert(chunk);
+                      if (serErr) { setError(serErr.message || "Failed to insert serials"); setBusy(false); toast.error(serErr.message || "Failed to insert serials"); return; }
+                    }
+                  }
+
+                  toast.success("Receipt created");
+                  setBusy(false);
+                  onClose();
+                  onReceiptAdded?.();
+                } catch (e: any) {
+                  setError(e?.message || "Unexpected error");
+                  setBusy(false);
+                  toast.error(e?.message || "Unexpected error");
+                }
+              }}>Save Receipt</Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+export default AddReceiptModal;
+
+

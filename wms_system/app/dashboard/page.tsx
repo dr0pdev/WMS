@@ -40,7 +40,7 @@ export default function DashboardPage() {
           supabase.from("items").select("part_number", { count: "exact", head: true }),
           supabase.from("Receipts").select("receipt_id", { count: "exact", head: true }),
           supabase.from("Issues").select("issue_id", { count: "exact", head: true }),
-          supabase.from("Projects").select("project_code", { count: "exact", head: true }),
+          supabase.from("Projects").select("project_code", { count: "exact", head: true }).eq("project_status", "ACTIVE"),
         ]);
 
         if (!isCancelled) {
