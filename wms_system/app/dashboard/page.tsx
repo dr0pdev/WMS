@@ -8,6 +8,25 @@ import Link from "next/link";
 import { AddItemModal } from "@/components/add-item-modal";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { createClient } from "@/lib/supabase/client";
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Legend,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
+
+const CHART_COLORS = [
+  "#6366F1", "#22C55E", "#F59E0B", "#EF4444", "#06B6D4",
+  "#8B5CF6", "#10B981", "#F97316", "#84CC16", "#14B8A6",
+];
 
 export default function DashboardPage() {
   const [showAddItem, setShowAddItem] = useState(false);
@@ -19,8 +38,14 @@ export default function DashboardPage() {
   const [totalProjects, setTotalProjects] = useState(0);
   const [recentReceipts, setRecentReceipts] = useState<Array<{ receipt_id: number; created_at: string; po_number: string | null; vendor_id: number | null; vendor_name: string | null }>>([]);
   const [recentError, setRecentError] = useState<string | null>(null);
+  const [recentIssues, setRecentIssues] = useState<Array<{ issue_id: number; issue_date: string; part_number: string | null; quantity: number | null; project_code: string | null }>>([]);
+  const [recentIssuesError, setRecentIssuesError] = useState<string | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
+  const [inventorySeries, setInventorySeries] = useState<any[]>([]);
+  const [inventoryStacks, setInventoryStacks] = useState<string[]>([]);
+  const [topMovers, setTopMovers] = useState<any[]>([]);
+  const [stockByGroup, setStockByGroup] = useState<any[]>([]);
 
   const refreshCounts = () => {
     // Reset the groups loaded state to force reload
@@ -108,6 +133,108 @@ export default function DashboardPage() {
     })();
     return () => { isCancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let isCancelled = false;
+    (async () => {
+      try {
+        setRecentIssuesError(null);
+        const supabase = await createClient();
+        const { data, error } = await supabase
+          .from("Issues")
+          .select("issue_id, issue_date, part_number, quantity, project_code")
+          .order("issue_date", { ascending: false })
+          .limit(5);
+        if (error) throw error;
+        if (!isCancelled) {
+          setRecentIssues(((data as any[]) || []).map(r => ({
+            issue_id: r.issue_id,
+            issue_date: r.issue_date,
+            part_number: r.part_number ?? null,
+            quantity: r.quantity ?? null,
+            project_code: r.project_code ?? null,
+          })));
+        }
+      } catch (e: any) {
+        if (!isCancelled) setRecentIssuesError(e?.message || "Failed to load recent issues");
+      }
+    })();
+    return () => { isCancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const supabase = await createClient();
+        const sinceISO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: groupsData } = await supabase.from("item_groups").select("item_group_id, name");
+        const groupIdToName: Record<string, string> = Object.fromEntries((groupsData || []).map((g: any) => [String(g.item_group_id), g.name]));
+        const { data: itemsData } = await supabase.from("items").select("part_number, item_group_id, quantity");
+        const partToGroupName: Record<string, string> = Object.fromEntries((itemsData || []).map((it: any) => [String(it.part_number), groupIdToName[String(it.item_group_id)] || "Other"]));
+        const { data: hdrs } = await supabase.from("ReceiptHeaders").select("receipt_id, created_at").gte("created_at", sinceISO);
+        const receiptIds = (hdrs || []).map((h: any) => h.receipt_id);
+        let recLines: any[] = [];
+        if (receiptIds.length) {
+          const { data: rl } = await supabase.from("ReceiptLines").select("receipt_id, part_number, quantity").in("receipt_id", receiptIds as any);
+          recLines = rl || [];
+        }
+        const recIdToDate: Record<string, string> = Object.fromEntries((hdrs || []).map((h: any) => [String(h.receipt_id), h.created_at]));
+        const { data: issues } = await supabase.from("Issues").select("part_number, quantity, issue_date").gte("issue_date", sinceISO);
+        const dayKey = (d: string) => new Date(d).toISOString().slice(0, 10);
+        const groupsSet = new Set<string>();
+        const dayGroupToReceipts: Record<string, number> = {};
+        const dayGroupToIssues: Record<string, number> = {};
+        for (const r of recLines) {
+          const createdAt = recIdToDate[String(r.receipt_id)];
+          if (!createdAt) continue;
+          const dk = dayKey(createdAt);
+          const g = partToGroupName[String(r.part_number)] || "Other";
+          groupsSet.add(g);
+          const key = `${dk}::${g}`;
+          dayGroupToReceipts[key] = (dayGroupToReceipts[key] || 0) + Number(r.quantity || 0);
+        }
+        for (const is of (issues || [])) {
+          const dk = dayKey(is.issue_date);
+          const g = partToGroupName[String(is.part_number)] || "Other";
+          groupsSet.add(g);
+          const key = `${dk}::${g}`;
+          dayGroupToIssues[key] = (dayGroupToIssues[key] || 0) + Number(is.quantity || 0);
+        }
+        const stacks = Array.from(groupsSet).sort();
+        const days = new Set<string>();
+        Object.keys(dayGroupToReceipts).forEach(k => days.add(k.split("::")[0]));
+        Object.keys(dayGroupToIssues).forEach(k => days.add(k.split("::")[0]));
+        const sortedDays = Array.from(days).sort();
+        const series = sortedDays.map((d) => {
+          const row: any = { day: d };
+          stacks.forEach((g) => {
+            const r = dayGroupToReceipts[`${d}::${g}`] || 0;
+            const i = dayGroupToIssues[`${d}::${g}`] || 0;
+            row[g] = r - i;
+          });
+          return row;
+        });
+        const moverMap: Record<string, number> = {};
+        for (const r of recLines) moverMap[String(r.part_number)] = (moverMap[String(r.part_number)] || 0) + Number(r.quantity || 0);
+        for (const is of (issues || [])) moverMap[String(is.part_number)] = (moverMap[String(is.part_number)] || 0) + Number(is.quantity || 0);
+        const movers = Object.entries(moverMap).map(([part_number, movement]) => ({ part_number, movement })).sort((a, b) => b.movement - a.movement).slice(0, 10);
+        const groupQty: Record<string, number> = {};
+        for (const it of (itemsData || [])) {
+          const g = groupIdToName[String(it.item_group_id)] || "Other";
+          groupQty[g] = (groupQty[g] || 0) + Number(it.quantity || 0);
+        }
+        const donut = Object.entries(groupQty).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+        if (!cancelled) {
+          setInventoryStacks(stacks);
+          setInventorySeries(series);
+          setTopMovers(movers);
+          setStockByGroup(donut);
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, []);
   return (
     <div className="space-y-6">
       <div>
@@ -115,6 +242,46 @@ export default function DashboardPage() {
         <p className="text-muted-foreground">
           Welcome to your Warehouse Management System
         </p>
+      </div>
+
+      {/* Charts (compact at bottom) */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Inventory Flow (Last 30 days)</CardTitle>
+          </CardHeader>
+          <CardContent className="h-56">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={inventorySeries}>
+                <XAxis dataKey="day" tick={{ fontSize: 12 }} />
+                <YAxis tick={{ fontSize: 12 }} />
+                <Tooltip />
+                {/* Legend intentionally omitted to avoid type mismatch in current setup */}
+                {inventoryStacks.map((g, idx) => (
+                  <Line key={g} type="monotone" dataKey={g} strokeWidth={2} dot={false} stroke={CHART_COLORS[idx % CHART_COLORS.length]} />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Stock by Item Group</CardTitle>
+          </CardHeader>
+          <CardContent className="h-56">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={stockByGroup} dataKey="value" nameKey="name" outerRadius={90} innerRadius={50}>
+                  {stockByGroup.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Stats Grid */}
@@ -214,6 +381,8 @@ export default function DashboardPage() {
         </Card>
       </div>
 
+      
+
       {/* Recent Activity */}
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
@@ -261,9 +430,27 @@ export default function DashboardPage() {
             </Button>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-muted-foreground">
-              No recent issues to display
-            </p>
+            {recentIssuesError ? (
+              <p className="text-sm text-red-600">{recentIssuesError}</p>
+            ) : recentIssues.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No recent issues to display</p>
+            ) : (
+              <div className="space-y-2">
+                {recentIssues.map(is => (
+                  <div key={is.issue_id} className="flex items-center justify-between text-sm">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">#{is.issue_id}</span>
+                      <span className="text-muted-foreground">{is.part_number || "—"}</span>
+                    </div>
+                    <div className="flex items-center gap-3 text-muted-foreground">
+                      <span>Qty: {is.quantity ?? "—"}</span>
+                      <span>Proj: {is.project_code || "—"}</span>
+                      <span>{new Date(is.issue_date).toLocaleDateString()}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

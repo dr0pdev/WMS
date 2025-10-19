@@ -1,6 +1,75 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Plus } from "lucide-react";
+import { AddIssueModal } from "@/components/add-issue-modal";
+import { IssueDetailModal } from "@/components/issue-detail-modal";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { createClient } from "@/lib/supabase/client";
 
 export default function IssuesPage() {
+  const [addOpen, setAddOpen] = useState(false);
+  const [rows, setRows] = useState<Array<{
+    issue_id: number;
+    issue_date: string;
+    project_code: string | null;
+    ogp_number: string | null;
+    dc_number: string | null;
+  }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const supabase = await createClient();
+        
+        // Query only IssuesHeaders for the main table
+        const { data, error } = await supabase
+          .from("IssuesHeaders")
+          .select(`
+            issue_id,
+            issue_date,
+            project_code,
+            ogp_number,
+            dc_number
+          `)
+          .order("issue_date", { ascending: false });
+        
+        if (error) {
+          console.error("IssuesHeaders query error:", error);
+          throw error;
+        }
+        console.log("IssuesHeaders data:", data);
+        
+        if (!cancelled) {
+          const mapped = (data as any[] || []).map((r: any) => ({
+            issue_id: r.issue_id,
+            issue_date: r.issue_date,
+            project_code: r.project_code,
+            ogp_number: r.ogp_number,
+            dc_number: r.dc_number,
+          }));
+          console.log("Issues mapped data:", mapped);
+          setRows(mapped);
+        }
+      } catch (e: any) {
+        if (!cancelled) setError(e?.message || "Failed to load issues");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [refreshKey]);
+
   return (
     <div className="space-y-6">
       <div>
@@ -10,16 +79,74 @@ export default function IssuesPage() {
         </p>
       </div>
 
+      <div className="flex items-center gap-2">
+        <Button onClick={() => setAddOpen(true)}>
+          <Plus className="mr-2 h-4 w-4" />
+          New Issue
+        </Button>
+      </div>
+
       <Card>
         <CardHeader>
           <CardTitle>Issue Management</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-muted-foreground">
-            Issue management interface will be implemented here.
-          </p>
+          {error ? (
+            <div className="rounded-md border p-4 text-sm text-red-600 border-red-200 bg-red-50">{error}</div>
+          ) : loading ? (
+            <div className="py-8 text-sm text-muted-foreground text-center">Loading issues...</div>
+          ) : (
+            <div className="rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Issue ID</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Project</TableHead>
+                    <TableHead>OGP</TableHead>
+                    <TableHead>DC</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.length ? (
+                    rows.map((r) => (
+                      <TableRow key={r.issue_id} className="cursor-pointer hover:bg-muted/50" onClick={() => {
+                        setSelectedIssueId(r.issue_id);
+                        setDetailOpen(true);
+                      }}>
+                        <TableCell className="font-medium">{r.issue_id}</TableCell>
+                        <TableCell>{r.issue_date ? new Date(r.issue_date).toLocaleString() : ""}</TableCell>
+                        <TableCell>{r.project_code || ""}</TableCell>
+                        <TableCell>{r.ogp_number || ""}</TableCell>
+                        <TableCell>{r.dc_number || ""}</TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                        No issues found.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      <AddIssueModal open={addOpen} onClose={() => setAddOpen(false)} onIssueAdded={() => {
+        setRefreshKey(prev => prev + 1);
+      }} />
+
+      <IssueDetailModal 
+        open={detailOpen} 
+        onClose={() => {
+          setDetailOpen(false);
+          setSelectedIssueId(null);
+        }} 
+        issueId={selectedIssueId} 
+      />
     </div>
   );
 }
