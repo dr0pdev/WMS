@@ -63,8 +63,8 @@ export default function DashboardPage() {
 
         const [itemsRes, receiptsRes, issuesRes, projectsRes] = await Promise.all([
           supabase.from("items").select("part_number", { count: "exact", head: true }),
-          supabase.from("Receipts").select("receipt_id", { count: "exact", head: true }),
-          supabase.from("Issues").select("issue_id", { count: "exact", head: true }),
+          supabase.from("ReceiptHeaders").select("receipt_id", { count: "exact", head: true }),
+          supabase.from("IssuesHeaders").select("issue_id", { count: "exact", head: true }),
           supabase.from("Projects").select("project_code", { count: "exact", head: true }).eq("project_status", "ACTIVE"),
         ]);
 
@@ -141,8 +141,14 @@ export default function DashboardPage() {
         setRecentIssuesError(null);
         const supabase = await createClient();
         const { data, error } = await supabase
-          .from("Issues")
-          .select("issue_id, issue_date, part_number, quantity, project_code")
+          .from("IssuesHeaders")
+          .select(`
+            issue_id,
+            issue_date,
+            project_code,
+            ogp_number,
+            dc_number
+          `)
           .order("issue_date", { ascending: false })
           .limit(5);
         if (error) throw error;
@@ -150,8 +156,8 @@ export default function DashboardPage() {
           setRecentIssues(((data as any[]) || []).map(r => ({
             issue_id: r.issue_id,
             issue_date: r.issue_date,
-            part_number: r.part_number ?? null,
-            quantity: r.quantity ?? null,
+            part_number: null, // No single part number for header-level view
+            quantity: null, // No single quantity for header-level view
             project_code: r.project_code ?? null,
           })));
         }
@@ -180,7 +186,24 @@ export default function DashboardPage() {
           recLines = rl || [];
         }
         const recIdToDate: Record<string, string> = Object.fromEntries((hdrs || []).map((h: any) => [String(h.receipt_id), h.created_at]));
-        const { data: issues } = await supabase.from("Issues").select("part_number, quantity, issue_date").gte("issue_date", sinceISO);
+        // Get issues data from IssuesLines joined with IssuesHeaders
+        const { data: issuesData } = await supabase
+          .from("IssuesLines")
+          .select(`
+            part_number,
+            quantity,
+            IssuesHeaders!inner (
+              issue_date
+            )
+          `)
+          .gte("IssuesHeaders.issue_date", sinceISO);
+        
+        // Flatten the issues data to match the old structure
+        const issues = (issuesData || []).map((issue: any) => ({
+          part_number: issue.part_number,
+          quantity: issue.quantity,
+          issue_date: issue.IssuesHeaders.issue_date,
+        }));
         const dayKey = (d: string) => new Date(d).toISOString().slice(0, 10);
         const groupsSet = new Set<string>();
         const dayGroupToReceipts: Record<string, number> = {};
@@ -440,11 +463,9 @@ export default function DashboardPage() {
                   <div key={is.issue_id} className="flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2">
                       <span className="font-medium">#{is.issue_id}</span>
-                      <span className="text-muted-foreground">{is.part_number || "—"}</span>
+                      <span className="text-muted-foreground">Project: {is.project_code || "—"}</span>
                     </div>
                     <div className="flex items-center gap-3 text-muted-foreground">
-                      <span>Qty: {is.quantity ?? "—"}</span>
-                      <span>Proj: {is.project_code || "—"}</span>
                       <span>{new Date(is.issue_date).toLocaleDateString()}</span>
                     </div>
                   </div>

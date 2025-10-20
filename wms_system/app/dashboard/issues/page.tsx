@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus } from "lucide-react";
+import { Plus, Printer } from "lucide-react";
 import { AddIssueModal } from "@/components/add-issue-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
+import { printIssue } from "@/components/issue-print-modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
 
@@ -70,6 +71,10 @@ export default function IssuesPage() {
     return () => { cancelled = true; };
   }, [refreshKey]);
 
+  const handlePrint = (issueId: number) => {
+    printIssue(issueId);
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -105,25 +110,76 @@ export default function IssuesPage() {
                     <TableHead>Project</TableHead>
                     <TableHead>OGP</TableHead>
                     <TableHead>DC</TableHead>
+                    <TableHead className="w-[100px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.length ? (
                     rows.map((r) => (
-                      <TableRow key={r.issue_id} className="cursor-pointer hover:bg-muted/50" onClick={() => {
-                        setSelectedIssueId(r.issue_id);
-                        setDetailOpen(true);
-                      }}>
-                        <TableCell className="font-medium">{r.issue_id}</TableCell>
-                        <TableCell>{r.issue_date ? new Date(r.issue_date).toLocaleString() : ""}</TableCell>
-                        <TableCell>{r.project_code || ""}</TableCell>
-                        <TableCell>{r.ogp_number || ""}</TableCell>
-                        <TableCell>{r.dc_number || ""}</TableCell>
+                      <TableRow key={r.issue_id}>
+                        <TableCell 
+                          className="font-medium cursor-pointer hover:bg-muted/50" 
+                          onClick={() => {
+                            setSelectedIssueId(r.issue_id);
+                            setDetailOpen(true);
+                          }}
+                        >
+                          {r.issue_id}
+                        </TableCell>
+                        <TableCell 
+                          className="cursor-pointer hover:bg-muted/50"
+                          onClick={() => {
+                            setSelectedIssueId(r.issue_id);
+                            setDetailOpen(true);
+                          }}
+                        >
+                          {r.issue_date ? new Date(r.issue_date).toLocaleString() : ""}
+                        </TableCell>
+                        <TableCell 
+                          className="cursor-pointer hover:bg-muted/50"
+                          onClick={() => {
+                            setSelectedIssueId(r.issue_id);
+                            setDetailOpen(true);
+                          }}
+                        >
+                          {r.project_code || ""}
+                        </TableCell>
+                        <TableCell 
+                          className="cursor-pointer hover:bg-muted/50"
+                          onClick={() => {
+                            setSelectedIssueId(r.issue_id);
+                            setDetailOpen(true);
+                          }}
+                        >
+                          {r.ogp_number || ""}
+                        </TableCell>
+                        <TableCell 
+                          className="cursor-pointer hover:bg-muted/50"
+                          onClick={() => {
+                            setSelectedIssueId(r.issue_id);
+                            setDetailOpen(true);
+                          }}
+                        >
+                          {r.dc_number || ""}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handlePrint(r.issue_id);
+                            }}
+                            className="h-8 w-8 p-0"
+                          >
+                            <Printer className="h-4 w-4" />
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
                         No issues found.
                       </TableCell>
                     </TableRow>
