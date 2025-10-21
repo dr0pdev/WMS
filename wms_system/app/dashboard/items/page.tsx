@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,15 +43,20 @@ export default function ItemsPage() {
   const [bulkUom, setBulkUom] = useState("");
   const [bulkProjectCode, setBulkProjectCode] = useState("");
   const [bulkItemGroupName, setBulkItemGroupName] = useState("");
-  const [qtyValue, setQtyValue] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [quantityEdits, setQuantityEdits] = useState<Record<string, string>>({});
   // CSV Import state (Bulk Manage → Add Items tab)
   const [csvError, setCsvError] = useState<string | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
-  const [csvRows, setCsvRows] = useState<any[]>([]);
-  const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
+  const [csvRows, setCsvRows] = useState<Array<{
+    part_number: string;
+    description: string;
+    uom: string;
+    quantity: number;
+    item_group_name: string;
+    project_code: string;
+  }>>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importTotal, setImportTotal] = useState(0);
@@ -83,8 +87,8 @@ export default function ItemsPage() {
       }
 
       setItems((data || []) as unknown as Item[]);
-    } catch (err: any) {
-      setError(err.message || "Failed to load items");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load items");
     } finally {
       setLoading(false);
     }
@@ -104,8 +108,8 @@ export default function ItemsPage() {
         supabase.from("Projects").select("project_code, project_name").order("project_name", { ascending: true })
       ]);
       if (!cancelled) {
-        setItemGroups((grpRes.data as any) || []);
-        setProjects((projRes.data as any) || []);
+        setItemGroups((grpRes.data as Array<{ item_group_id: number; name: string }>) || []);
+        setProjects((projRes.data as Array<{ project_code: string; project_name: string }>) || []);
       }
     })();
     return () => { cancelled = true; };
@@ -238,7 +242,7 @@ export default function ItemsPage() {
                                     .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
                                     .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                     .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                    .filter((it) => (it as any).project_code ? String((it as any).project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                    .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
                                     .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                     .filter((it) => {
                                       const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -254,7 +258,7 @@ export default function ItemsPage() {
                                     .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
                                     .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                     .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                    .filter((it) => (it as any).project_code ? String((it as any).project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                    .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
                                     .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                     .filter((it) => {
                                       const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -289,7 +293,7 @@ export default function ItemsPage() {
                               (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase())
                             )
                             .filter((it) =>
-                              (it as any).project_code ? String((it as any).project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === ""
+                              it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === ""
                             )
                             .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                             .filter((it) => {
@@ -309,7 +313,7 @@ export default function ItemsPage() {
                                 <TableCell>{it.description}</TableCell>
                                 <TableCell>{it.uom}</TableCell>
                                 <TableCell>{it.item_groups?.name || ""}</TableCell>
-                                <TableCell>{(it as any).project_code || ""}</TableCell>
+                                <TableCell>{it.project_code || ""}</TableCell>
                                 <TableCell className="text-right">
                                   <Input
                                     type="number"
@@ -372,7 +376,7 @@ export default function ItemsPage() {
                                   .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
                                   .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                   .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                  .filter((it) => (it as any).project_code ? String((it as any).project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                  .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
                                   .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                   .filter((it) => {
                                     const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -384,7 +388,7 @@ export default function ItemsPage() {
                                   : filtered;
                                 if (targets.length === 0) return;
                                 const supabase = await createClient();
-                                const updatePayload: Record<string, any> = {};
+                                const updatePayload: Record<string, string | number> = {};
                                 if (bulkUom.trim()) updatePayload.uom = bulkUom.trim();
                                 if (bulkProjectCode) updatePayload.project_code = bulkProjectCode;
                                 if (bulkItemGroupName) {
@@ -403,9 +407,9 @@ export default function ItemsPage() {
                                 await fetchItems();
                                 toast.success("Bulk field updates applied");
                                 setBulkBusy(false);
-                              } catch (e: any) {
-                                setBulkError(e?.message || "Unexpected error");
-                                toast.error(e?.message || "Unexpected error");
+                              } catch (e: unknown) {
+                                setBulkError(e instanceof Error ? e.message : "Unexpected error");
+                                toast.error(e instanceof Error ? e.message : "Unexpected error");
                                 setBulkBusy(false);
                               }
                             }}
@@ -425,7 +429,7 @@ export default function ItemsPage() {
                                 .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
                                 .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                 .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                .filter((it) => (it as any).project_code ? String((it as any).project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
                                 .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                 .filter((it) => {
                                   const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -460,9 +464,9 @@ export default function ItemsPage() {
                               );
                               await fetchItems();
                               toast.success("Quantities saved");
-                            } catch (e: any) {
-                              setBulkError(e?.message || "Failed to save quantities");
-                              toast.error(e?.message || "Failed to save quantities");
+                            } catch (e: unknown) {
+                              setBulkError(e instanceof Error ? e.message : "Failed to save quantities");
+                              toast.error(e instanceof Error ? e.message : "Failed to save quantities");
                             } finally {
                               setBulkBusy(false);
                             }
@@ -486,7 +490,6 @@ export default function ItemsPage() {
                             onClick={() => {
                               setCsvError(null);
                               setCsvRows([]);
-                              setCsvHeaders([]);
                             }}
                           >
                             Clear
@@ -605,13 +608,12 @@ export default function ItemsPage() {
                                       }
                                     }
 
-                                    setCsvHeaders(header);
                                     setCsvRows(mapped);
                                     setCsvBusy(false);
                                     toast.success(`Loaded ${mapped.length} row(s) from CSV`);
-                                  } catch (err: any) {
-                                    setCsvError(err?.message || "Failed to parse CSV");
-                                    toast.error(err?.message || "Failed to parse CSV");
+                                  } catch (err: unknown) {
+                                    setCsvError(err instanceof Error ? err.message : "Failed to parse CSV");
+                                    toast.error(err instanceof Error ? err.message : "Failed to parse CSV");
                                     setCsvBusy(false);
                                   }
                                 }}
@@ -653,7 +655,7 @@ export default function ItemsPage() {
                             ) : (
                               <TableRow>
                                 <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
-                                  No CSV loaded. Click "Import CSV" to select a file.
+                                  No CSV loaded. Click &quot;Import CSV&quot; to select a file.
                                 </TableCell>
                               </TableRow>
                             )}
@@ -705,7 +707,7 @@ export default function ItemsPage() {
                                   .from("items")
                                   .insert(batch);
                                 if (insertErr) {
-                                  if ((insertErr as any).code === '23505') {
+                                  if (insertErr.code === '23505') {
                                     setCsvError(`Duplicate detected in batch starting at row ${i + 1}. ${insertErr.message || ''}`.trim());
                                     toast.error("Duplicate items detected during import");
                                   } else {
@@ -721,18 +723,17 @@ export default function ItemsPage() {
 
                               // Clear and refresh
                               setCsvRows([]);
-                              setCsvHeaders([]);
                               await fetchItems();
                               setImportBusy(false);
                               setImportProgress(0);
                               setImportTotal(0);
                               toast.success("CSV import completed");
-                            } catch (e: any) {
-                              setCsvError(e?.message || "Unexpected error");
+                            } catch (e: unknown) {
+                              setCsvError(e instanceof Error ? e.message : "Unexpected error");
                               setImportBusy(false);
                               setImportProgress(0);
                               setImportTotal(0);
-                              toast.error(e?.message || "Unexpected error during import");
+                              toast.error(e instanceof Error ? e.message : "Unexpected error during import");
                             }
                           }}
                         >

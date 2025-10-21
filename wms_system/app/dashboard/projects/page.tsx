@@ -34,7 +34,7 @@ type ProjectItem = {
 
 type ProjectReceipt = {
   receipt_id: number;
-  po_number: number;
+  po_number: string | null;
   po_type: string;
   part_number: string;
   vendor_id: number | null;
@@ -64,11 +64,11 @@ export default function ProjectsPage() {
   const [projectItems, setProjectItems] = useState<ProjectItem[]>([]);
   const [projectReceipts, setProjectReceipts] = useState<ProjectReceipt[]>([]);
   const [projectIssues, setProjectIssues] = useState<ProjectIssue[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [receiptsLoading, setReceiptsLoading] = useState(false);
   const [issuesLoading, setIssuesLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [, setError] = useState<string | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
@@ -90,8 +90,8 @@ export default function ProjectsPage() {
       }
 
       setProjects(data || []);
-    } catch (err: any) {
-      setError(err.message || "Failed to load projects");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load projects");
     } finally {
       setLoading(false);
     }
@@ -122,7 +122,7 @@ export default function ProjectsPage() {
       }
 
       setProjectItems((data || []) as unknown as ProjectItem[]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Error fetching project items:", err);
       setProjectItems([]);
     } finally {
@@ -162,7 +162,19 @@ export default function ProjectsPage() {
         throw error;
       }
 
-      const rows = (data as any[] | null) ?? [];
+      const rows = ((data as unknown) as Array<{
+        receipt_id: number;
+        part_number: string | null;
+        quantity: number | null;
+        ReceiptHeaders?: {
+          po_number: string | null;
+          po_type: string | null;
+          vendor_id: number | null;
+          igp_number: string | null;
+          Vendors?: { vendor_name: string };
+        };
+        items?: { description: string };
+      }> | null) ?? [];
       const mapped: ProjectReceipt[] = rows.map((r) => ({
         receipt_id: r.receipt_id,
         po_number: r.ReceiptHeaders?.po_number ?? null,
@@ -175,7 +187,7 @@ export default function ProjectsPage() {
         vendor_name: r.ReceiptHeaders?.Vendors?.vendor_name ?? null,
       }));
       setProjectReceipts(mapped);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Error fetching project receipts:", err);
       setProjectReceipts([]);
     } finally {
@@ -209,7 +221,7 @@ export default function ProjectsPage() {
       }
 
       setProjectIssues((data || []) as unknown as ProjectIssue[]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Error fetching project issues:", err);
       setProjectIssues([]);
     } finally {
@@ -266,9 +278,9 @@ export default function ProjectsPage() {
       await fetchProjects();
       setCreateBusy(false);
       toast.success("Project created");
-    } catch (e: any) {
-      setCreateError(e?.message || "Unexpected error");
-      toast.error(e?.message || "Unexpected error");
+    } catch (e: unknown) {
+      setCreateError(e instanceof Error ? e.message : "Unexpected error");
+      toast.error(e instanceof Error ? e.message : "Unexpected error");
       setCreateBusy(false);
     }
   };
@@ -594,7 +606,7 @@ export default function ProjectsPage() {
                             </TableCell>
                             <TableCell className="font-medium">{receipt.part_number}</TableCell>
                             <TableCell>{receipt.items?.description || "N/A"}</TableCell>
-                            <TableCell>{receipt.Vendors?.vendor_name || "N/A"}</TableCell>
+                            <TableCell>{receipt.vendor_name || "N/A"}</TableCell>
                             <TableCell>{receipt.quantity}</TableCell>
                             <TableCell>{receipt.igp_number || "N/A"}</TableCell>
                           </TableRow>

@@ -187,7 +187,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                   onClose();
                   onItemAdded?.();
                   router.refresh();
-                } catch (error: any) {
+                } catch (error: unknown) {
                   console.error("Unexpected error:", error);
                   setGeneralError("An unexpected error occurred");
                 } finally {

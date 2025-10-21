@@ -67,8 +67,8 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
         setGroupsError(null);
         const groups = await fetchItemGroups();
         if (!cancelled) setItemGroups(groups);
-      } catch (e: any) {
-        if (!cancelled) setGroupsError(e?.message || "Failed to load item groups");
+      } catch (e: unknown) {
+        if (!cancelled) setGroupsError(e instanceof Error ? e.message : "Failed to load item groups");
       } finally {
         if (!cancelled) setLoadingGroups(false);
       }
@@ -85,8 +85,8 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
         setProjectsError(null);
         const projs = await fetchProjects();
         if (!cancelled) setProjects(projs);
-      } catch (e: any) {
-        if (!cancelled) setProjectsError(e?.message || "Failed to load projects");
+      } catch (e: unknown) {
+        if (!cancelled) setProjectsError(e instanceof Error ? e.message : "Failed to load projects");
       } finally {
         if (!cancelled) setLoadingProjects(false);
       }
@@ -125,11 +125,11 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                 }
                 return errors;
               }}
-              onSubmit={async (values, { setSubmitting, setFieldError }) => {
+              onSubmit={async (values, { setSubmitting }) => {
                 try {
                   setGeneralError(null);
                   const supabase = await createClient();
-                  const payload: Record<string, any> = {
+                  const payload: Record<string, string | number | null> = {
                     description: values.description,
                     uom: values.unitOfMeasurement,
                     quantity: Number(values.quantity),
@@ -154,8 +154,8 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                   toast.success("Item updated successfully");
                   onClose();
                   onItemUpdated?.();
-                } catch (e: any) {
-                  setGeneralError(e?.message || "Unexpected error");
+                } catch (e: unknown) {
+                  setGeneralError(e instanceof Error ? e.message : "Unexpected error");
                 } finally {
                   setSubmitting(false);
                 }
@@ -219,7 +219,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                         Current:
                         <span className="ml-2 inline-flex items-center rounded bg-blue-100 px-2 py-0.5 font-medium text-blue-800">
                           {(() => {
-                            const gid = values.itemGroupId as any;
+                            const gid = values.itemGroupId;
                             const name = itemGroups.find((g) => String(g.item_group_id) === String(gid))?.name;
                             return name || "None";
                           })()}
@@ -250,7 +250,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                         Current:
                         <span className="ml-2 inline-flex items-center rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
                           {(() => {
-                            const code = values.projectCode as any;
+                            const code = values.projectCode;
                             const name = projects.find((p) => String(p.project_code) === String(code))?.project_name;
                             return name || "None";
                           })()}

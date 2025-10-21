@@ -15,9 +15,6 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  Legend,
-  BarChart,
-  Bar,
   PieChart,
   Pie,
   Cell,
@@ -42,10 +39,10 @@ export default function DashboardPage() {
   const [recentIssuesError, setRecentIssuesError] = useState<string | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
-  const [inventorySeries, setInventorySeries] = useState<any[]>([]);
+  const [inventorySeries, setInventorySeries] = useState<Array<Record<string, string | number>>>([]);
   const [inventoryStacks, setInventoryStacks] = useState<string[]>([]);
-  const [topMovers, setTopMovers] = useState<any[]>([]);
-  const [stockByGroup, setStockByGroup] = useState<any[]>([]);
+  const [, setTopMovers] = useState<Array<{ part_number: string; movement: number }>>([]);
+  const [stockByGroup, setStockByGroup] = useState<Array<{ name: string; value: number }>>([]);
 
   const refreshCounts = () => {
     // Reset the groups loaded state to force reload
@@ -77,8 +74,8 @@ export default function DashboardPage() {
           setTotalIssues(issuesRes.count ?? 0);
           setTotalProjects(projectsRes.count ?? 0);
         }
-      } catch (e: any) {
-        if (!isCancelled) setCountsError(e?.message ?? "Failed to load counts");
+      } catch (e: unknown) {
+        if (!isCancelled) setCountsError(e instanceof Error ? e.message : "Failed to load counts");
       } finally {
         if (!isCancelled) setLoadingCounts(false);
       }
@@ -103,18 +100,18 @@ export default function DashboardPage() {
           .limit(5);
         if (hdrErr) throw hdrErr;
 
-        const headerRows = (headers as any[] | null) ?? [];
-        const vendorIds = Array.from(new Set(headerRows.map(r => r.vendor_id).filter((v: any) => v !== null)));
+        const headerRows = (headers as Array<{ receipt_id: number; created_at: string; po_number: string | null; vendor_id: number | null }> | null) ?? [];
+        const vendorIds = Array.from(new Set(headerRows.map(r => r.vendor_id).filter((v): v is number => v !== null)));
 
         let vendorIdToName: Record<string, string> = {};
         if (vendorIds.length) {
           const { data: vendors, error: vErr } = await supabase
             .from("Vendors")
             .select("vendor_id, vendor_name")
-            .in("vendor_id", vendorIds as any);
+            .in("vendor_id", vendorIds);
           if (vErr) throw vErr;
           vendorIdToName = Object.fromEntries(
-            (vendors as any[]).map(v => [String(v.vendor_id), v.vendor_name])
+            (vendors as Array<{ vendor_id: number; vendor_name: string }>).map(v => [String(v.vendor_id), v.vendor_name])
           );
         }
 
@@ -127,8 +124,8 @@ export default function DashboardPage() {
             vendor_name: r.vendor_id != null ? (vendorIdToName[String(r.vendor_id)] ?? null) : null,
           })));
         }
-      } catch (e: any) {
-        if (!isCancelled) setRecentError(e?.message || "Failed to load recent receipts");
+      } catch (e: unknown) {
+        if (!isCancelled) setRecentError(e instanceof Error ? e.message : "Failed to load recent receipts");
       }
     })();
     return () => { isCancelled = true; };
@@ -153,7 +150,7 @@ export default function DashboardPage() {
           .limit(5);
         if (error) throw error;
         if (!isCancelled) {
-          setRecentIssues(((data as any[]) || []).map(r => ({
+          setRecentIssues(((data as Array<{ issue_id: number; issue_date: string; project_code: string | null }>) || []).map(r => ({
             issue_id: r.issue_id,
             issue_date: r.issue_date,
             part_number: null, // No single part number for header-level view
@@ -161,8 +158,8 @@ export default function DashboardPage() {
             project_code: r.project_code ?? null,
           })));
         }
-      } catch (e: any) {
-        if (!isCancelled) setRecentIssuesError(e?.message || "Failed to load recent issues");
+      } catch (e: unknown) {
+        if (!isCancelled) setRecentIssuesError(e instanceof Error ? e.message : "Failed to load recent issues");
       }
     })();
     return () => { isCancelled = true; };
@@ -175,17 +172,17 @@ export default function DashboardPage() {
         const supabase = await createClient();
         const sinceISO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
         const { data: groupsData } = await supabase.from("item_groups").select("item_group_id, name");
-        const groupIdToName: Record<string, string> = Object.fromEntries((groupsData || []).map((g: any) => [String(g.item_group_id), g.name]));
+        const groupIdToName: Record<string, string> = Object.fromEntries((groupsData as Array<{ item_group_id: number; name: string }> || []).map((g) => [String(g.item_group_id), g.name]));
         const { data: itemsData } = await supabase.from("items").select("part_number, item_group_id, quantity");
-        const partToGroupName: Record<string, string> = Object.fromEntries((itemsData || []).map((it: any) => [String(it.part_number), groupIdToName[String(it.item_group_id)] || "Other"]));
+        const partToGroupName: Record<string, string> = Object.fromEntries((itemsData as Array<{ part_number: string; item_group_id: number; quantity: number }> || []).map((it) => [String(it.part_number), groupIdToName[String(it.item_group_id)] || "Other"]));
         const { data: hdrs } = await supabase.from("ReceiptHeaders").select("receipt_id, created_at").gte("created_at", sinceISO);
-        const receiptIds = (hdrs || []).map((h: any) => h.receipt_id);
-        let recLines: any[] = [];
+        const receiptIds = (hdrs as Array<{ receipt_id: number; created_at: string }> || []).map((h) => h.receipt_id);
+        let recLines: Array<{ receipt_id: number; part_number: string; quantity: number }> = [];
         if (receiptIds.length) {
-          const { data: rl } = await supabase.from("ReceiptLines").select("receipt_id, part_number, quantity").in("receipt_id", receiptIds as any);
-          recLines = rl || [];
+          const { data: rl } = await supabase.from("ReceiptLines").select("receipt_id, part_number, quantity").in("receipt_id", receiptIds);
+          recLines = (rl as Array<{ receipt_id: number; part_number: string; quantity: number }>) || [];
         }
-        const recIdToDate: Record<string, string> = Object.fromEntries((hdrs || []).map((h: any) => [String(h.receipt_id), h.created_at]));
+        const recIdToDate: Record<string, string> = Object.fromEntries((hdrs as Array<{ receipt_id: number; created_at: string }> || []).map((h) => [String(h.receipt_id), h.created_at]));
         // Get issues data from IssuesLines joined with IssuesHeaders
         const { data: issuesData } = await supabase
           .from("IssuesLines")
@@ -199,7 +196,7 @@ export default function DashboardPage() {
           .gte("IssuesHeaders.issue_date", sinceISO);
         
         // Flatten the issues data to match the old structure
-        const issues = (issuesData || []).map((issue: any) => ({
+        const issues = ((issuesData as unknown) as Array<{ part_number: string; quantity: number; IssuesHeaders: { issue_date: string } }> || []).map((issue) => ({
           part_number: issue.part_number,
           quantity: issue.quantity,
           issue_date: issue.IssuesHeaders.issue_date,
@@ -230,7 +227,7 @@ export default function DashboardPage() {
         Object.keys(dayGroupToIssues).forEach(k => days.add(k.split("::")[0]));
         const sortedDays = Array.from(days).sort();
         const series = sortedDays.map((d) => {
-          const row: any = { day: d };
+          const row: Record<string, string | number> = { day: d };
           stacks.forEach((g) => {
             const r = dayGroupToReceipts[`${d}::${g}`] || 0;
             const i = dayGroupToIssues[`${d}::${g}`] || 0;
@@ -243,7 +240,7 @@ export default function DashboardPage() {
         for (const is of (issues || [])) moverMap[String(is.part_number)] = (moverMap[String(is.part_number)] || 0) + Number(is.quantity || 0);
         const movers = Object.entries(moverMap).map(([part_number, movement]) => ({ part_number, movement })).sort((a, b) => b.movement - a.movement).slice(0, 10);
         const groupQty: Record<string, number> = {};
-        for (const it of (itemsData || [])) {
+        for (const it of (itemsData as Array<{ item_group_id: number; quantity: number }> || [])) {
           const g = groupIdToName[String(it.item_group_id)] || "Other";
           groupQty[g] = (groupQty[g] || 0) + Number(it.quantity || 0);
         }

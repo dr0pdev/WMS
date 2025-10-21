@@ -86,8 +86,8 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
         if (linesError) throw linesError;
 
         // Fetch serial numbers for each line
-        const lineIds = (linesData || []).map((line: any) => line.issue_line_id);
-        let serialsData: any[] = [];
+        const lineIds = (linesData || []).map((line: { issue_line_id: number }) => line.issue_line_id);
+        let serialsData: Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } }> = [];
         if (lineIds.length > 0) {
           const { data: serials, error: serialsError } = await supabase
             .from("IssueSerials")
@@ -101,7 +101,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             .in("issue_line_id", lineIds);
           
           if (serialsError) throw serialsError;
-          serialsData = serials || [];
+          serialsData = (serials as unknown as Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } }>) || [];
         }
 
         if (!cancelled) {
@@ -109,7 +109,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
           
           // Group serials by issue_line_id
           const serialsByLineId: Record<number, Array<{ serial_id: number; serial_number: string }>> = {};
-          serialsData.forEach((serial: any) => {
+          serialsData.forEach((serial) => {
             if (!serialsByLineId[serial.issue_line_id]) {
               serialsByLineId[serial.issue_line_id] = [];
             }
@@ -119,7 +119,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             });
           });
 
-          const mappedLines = (linesData || []).map((line: any) => ({
+          const mappedLines = ((linesData as unknown) as Array<{ issue_line_id: number; part_number: string; quantity: number; items?: { description: string; uom: string } }>|| []).map((line) => ({
             issue_line_id: line.issue_line_id,
             part_number: line.part_number,
             quantity: line.quantity,
@@ -129,8 +129,8 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
           }));
           setLines(mappedLines);
         }
-      } catch (e: any) {
-        if (!cancelled) setError(e?.message || "Failed to load issue details");
+      } catch (e: unknown) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load issue details");
       } finally {
         if (!cancelled) setLoading(false);
       }

@@ -83,8 +83,8 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
       } else {
         setSerials(rows || []);
       }
-    } catch (e: any) {
-      setSerialsError(e?.message || "Unexpected error");
+    } catch (e: unknown) {
+      setSerialsError(e instanceof Error ? e.message : "Unexpected error");
       setSerials([]);
     } finally {
       setSerialsLoading(false);
@@ -133,8 +133,8 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       toast.success(`Exported ${rows.length} row(s) to CSV`);
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to export CSV");
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to export CSV");
     }
   };
 
@@ -514,8 +514,8 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           description: editItem.description,
           uom: editItem.uom,
           quantity: editItem.quantity,
-          item_group_id: (editItem as any).item_group_id ?? null,
-          project_code: (editItem as any).project_code ?? null,
+          item_group_id: editItem.item_group_id ?? null,
+          project_code: editItem.project_code ?? null,
         } : null}
       />
     </div>

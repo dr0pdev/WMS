@@ -44,7 +44,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   const [error, setError] = useState<string | null>(null);
   const [selectedLines, setSelectedLines] = useState<Record<string, string>>({});
   const [selectedSerials, setSelectedSerials] = useState<Record<string, number[]>>({});
-  const [availableSerials, setAvailableSerials] = useState<Record<string, SerialRow[]>>({});
+  const [, setAvailableSerials] = useState<Record<string, SerialRow[]>>({});
   const [ogpNumber, setOgpNumber] = useState("");
   const [dcNumber, setDcNumber] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,12 +77,12 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
           .select("project_code, project_name")
           .order("project_code", { ascending: true });
         if (error) throw error;
-        setProjects((data as any[] || []).map(r => ({
+        setProjects((data as Array<{ project_code: number; project_name: string | null }> || []).map(r => ({
           project_code: String(r.project_code),
           project_name: r.project_name ?? null,
         })));
-      } catch (e: any) {
-        setError(e?.message || "Failed to load projects");
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Failed to load projects");
       } finally {
         setLoadingProjects(false);
       }
@@ -103,7 +103,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
           .order("part_number", { ascending: true });
         if (error) throw error;
         
-        const itemsData = (data as any[] || []).map((r) => ({
+        const itemsData = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null; project_code: number | null }> || []).map((r) => ({
           part_number: r.part_number,
           description: r.description ?? null,
           uom: r.uom ?? null,
@@ -116,12 +116,12 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
           const { data: serialsData } = await supabase
             .from("item_serials")
             .select("serial_id, serial_number, part_number")
-            .in("part_number", partNumbers as any)
+            .in("part_number", partNumbers)
             .eq("project_code", Number(projectCode));
           
           // Group serials by part number
           const serialsByPart: Record<string, SerialRow[]> = {};
-          (serialsData || []).forEach((serial: any) => {
+          (serialsData as Array<{ serial_id: number; serial_number: string; part_number: string }> || []).forEach((serial) => {
             if (!serialsByPart[serial.part_number]) {
               serialsByPart[serial.part_number] = [];
             }
@@ -143,8 +143,8 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
         } else {
           setItems(itemsData);
         }
-      } catch (e: any) {
-        setError(e?.message || "Failed to load items");
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Failed to load items");
       } finally {
         setLoadingItems(false);
       }
@@ -392,9 +392,9 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   const { data: stockRows, error: stockErr } = await supabase
                     .from("items")
                     .select("part_number, quantity")
-                    .in("part_number", parts as any);
+                    .in("part_number", parts);
                   if (stockErr) throw stockErr;
-                  const stockByPart: Record<string, number> = Object.fromEntries((stockRows || []).map((r: any) => [r.part_number, r.quantity ?? 0]));
+                  const stockByPart: Record<string, number> = Object.fromEntries((stockRows as Array<{ part_number: string; quantity: number | null }> || []).map((r) => [r.part_number, r.quantity ?? 0]));
                   for (const [part, qtyStr] of entries) {
                     const need = Number(qtyStr);
                     const avail = stockByPart[part] ?? 0;
@@ -462,8 +462,8 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   onIssueAdded?.();
                   setBusy(false);
                   onClose();
-                } catch (e: any) {
-                  setError(e?.message || "Failed to save issue");
+                } catch (e: unknown) {
+                  setError(e instanceof Error ? e.message : "Failed to save issue");
                   setBusy(false);
                 }
               }}>Save Issue</Button>

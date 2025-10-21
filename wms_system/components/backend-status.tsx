@@ -17,7 +17,7 @@ export function BackendStatus() {
           setOk(res.ok && json?.ok === true);
           setLast(new Date().toLocaleTimeString());
         }
-      } catch (e) {
+      } catch {
         if (!cancelled) {
           setOk(false);
           setLast(new Date().toLocaleTimeString());

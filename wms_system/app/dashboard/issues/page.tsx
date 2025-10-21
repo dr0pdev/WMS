@@ -52,7 +52,13 @@ export default function IssuesPage() {
         console.log("IssuesHeaders data:", data);
         
         if (!cancelled) {
-          const mapped = (data as any[] || []).map((r: any) => ({
+          const mapped = (data as Array<{
+            issue_id: number;
+            issue_date: string;
+            project_code: string | null;
+            ogp_number: string | null;
+            dc_number: string | null;
+          }> || []).map((r) => ({
             issue_id: r.issue_id,
             issue_date: r.issue_date,
             project_code: r.project_code,
@@ -62,8 +68,8 @@ export default function IssuesPage() {
           console.log("Issues mapped data:", mapped);
           setRows(mapped);
         }
-      } catch (e: any) {
-        if (!cancelled) setError(e?.message || "Failed to load issues");
+      } catch (e: unknown) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load issues");
       } finally {
         if (!cancelled) setLoading(false);
       }

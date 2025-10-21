@@ -63,7 +63,16 @@ export default function ReceiptsPage() {
         const { data, error } = await query;
         if (error) throw error;
         if (!cancelled) {
-          const rows = (data as any[] | null) ?? [];
+          const rows = ((data as unknown) as Array<{
+            receipt_id: number;
+            created_at: string;
+            po_number: string | null;
+            po_type: string | null;
+            project_code: string | null;
+            igp_number: string | null;
+            notes: string | null;
+            Vendors?: { vendor_name: string };
+          }> | null) ?? [];
           const mapped: ReceiptHeaderRow[] = rows.map((r) => ({
             receipt_id: r.receipt_id,
             created_at: r.created_at,
@@ -76,8 +85,8 @@ export default function ReceiptsPage() {
           }));
           setReceipts(mapped);
         }
-      } catch (e: any) {
-        if (!cancelled) setError(e?.message || "Failed to load receipts");
+      } catch (e: unknown) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load receipts");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -118,7 +127,7 @@ export default function ReceiptsPage() {
                 <select
                   className="h-8 rounded border border-input bg-background px-2 text-sm"
                   value={sortField}
-                  onChange={(e) => setSortField(e.target.value as any)}
+                  onChange={(e) => setSortField(e.target.value as "created_at" | "po_number" | "po_type" | "project_code" | "vendor_name")}
                 >
                   <option value="created_at">Date</option>
                   <option value="po_number">PO Number</option>

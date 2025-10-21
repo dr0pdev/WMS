@@ -66,8 +66,8 @@ export async function printIssue(issueId: number) {
     if (linesError) throw linesError;
 
     // Fetch serial numbers for each line
-    const lineIds = (linesData || []).map((line: any) => line.issue_line_id);
-    let serialsData: any[] = [];
+    const lineIds = (linesData || []).map((line: { issue_line_id: number }) => line.issue_line_id);
+    let serialsData: Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } }> = [];
     if (lineIds.length > 0) {
       const { data: serials, error: serialsError } = await supabase
         .from("IssueSerials")
@@ -81,12 +81,12 @@ export async function printIssue(issueId: number) {
         .in("issue_line_id", lineIds);
       
       if (serialsError) throw serialsError;
-      serialsData = serials || [];
+      serialsData = (serials as unknown as Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } }>) || [];
     }
 
     // Group serials by issue_line_id
     const serialsByLineId: Record<number, Array<{ serial_id: number; serial_number: string }>> = {};
-    serialsData.forEach((serial: any) => {
+    serialsData.forEach((serial) => {
       if (!serialsByLineId[serial.issue_line_id]) {
         serialsByLineId[serial.issue_line_id] = [];
       }
@@ -96,7 +96,7 @@ export async function printIssue(issueId: number) {
       });
     });
 
-    const lines = (linesData || []).map((line: any) => ({
+    const lines = ((linesData as unknown) as Array<{ issue_line_id: number; part_number: string; quantity: number; items?: { description: string; uom: string } }> || []).map((line) => ({
       issue_line_id: line.issue_line_id,
       part_number: line.part_number,
       quantity: line.quantity,
@@ -106,7 +106,7 @@ export async function printIssue(issueId: number) {
     }));
 
     const printContent: IssuePrintData = {
-      header: headerData,
+      header: (headerData as unknown) as IssuePrintData['header'],
       lines: lines,
     };
 
@@ -117,7 +117,7 @@ export async function printIssue(issueId: number) {
       printWindow.document.close();
       printWindow.print();
     }
-  } catch (e: any) {
+  } catch (e: unknown) {
     console.error("Print error:", e);
     alert("Failed to load issue data for printing");
   }
@@ -261,7 +261,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           <div class="document-title">
             <h1>Delivery Challan</h1>
             <div class="recipient-info">
-              ${(printContent.header as any).Projects?.project_name || 'Project Name'}<br>
+              ${printContent.header.Projects?.project_name || 'Project Name'}<br>
               ${printContent.header.project_code || 'Project Code'}
             </div>
           </div>

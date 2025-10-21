@@ -123,7 +123,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {lines.map((ln, idx) => (
+                  {lines.map((ln) => (
                     <TableRow key={ln.key}>
                       <TableCell>
                         <Input value={ln.part_number} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, part_number: e.target.value } : l))} placeholder="e.g. PN-1001" />
@@ -283,10 +283,10 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   setBusy(false);
                   onClose();
                   onReceiptAdded?.();
-                } catch (e: any) {
-                  setError(e?.message || "Unexpected error");
+                } catch (e: unknown) {
+                  setError(e instanceof Error ? e.message : "Unexpected error");
                   setBusy(false);
-                  toast.error(e?.message || "Unexpected error");
+                  toast.error(e instanceof Error ? e.message : "Unexpected error");
                 }
               }}>Save Receipt</Button>
             </div>
