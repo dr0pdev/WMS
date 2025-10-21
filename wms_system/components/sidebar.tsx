@@ -31,8 +31,8 @@ const navigation = [
 
 export function Sidebar({ className }: SidebarProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [backendOk, setBackendOk] = useState<boolean | null>(null);
-  const [lastChecked, setLastChecked] = useState<string | null>(null);
+  const [, setBackendOk] = useState<boolean | null>(null);
+  const [, setLastChecked] = useState<string | null>(null);
   const pathname = usePathname();
 
   useEffect(() => {
@@ -46,7 +46,7 @@ export function Sidebar({ className }: SidebarProps) {
           setBackendOk(res.ok && json?.ok === true);
           setLastChecked(new Date().toLocaleTimeString());
         }
-      } catch (e) {
+      } catch {
         if (!isCancelled) {
           setBackendOk(false);
           setLastChecked(new Date().toLocaleTimeString());

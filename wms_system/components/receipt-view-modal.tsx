@@ -61,7 +61,16 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
         if (hdrErr) throw hdrErr;
         if (lnErr) throw lnErr;
         if (!cancelled) {
-          const h = hdr as any;
+          const h = hdr as {
+            receipt_id: number;
+            created_at: string;
+            po_number: string | null;
+            po_type: string | null;
+            project_code: string | null;
+            igp_number: string | null;
+            notes: string | null;
+            Vendors?: { vendor_name: string };
+          } | null;
           setHeader(h ? {
             receipt_id: h.receipt_id,
             created_at: h.created_at,
@@ -72,27 +81,31 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             notes: h.notes ?? null,
             vendor_name: h?.Vendors?.vendor_name ?? null,
           } : null);
-          const rows = (ln as any[] | null) ?? [];
-          const partNumbers = Array.from(new Set(rows.map(r => r.part_number).filter((p: any) => p)));
+          const rows = (ln as Array<{
+            receipt_line_id: number;
+            part_number: string | null;
+            quantity: number | null;
+          }> | null) ?? [];
+          const partNumbers = Array.from(new Set(rows.map(r => r.part_number).filter((p): p is string => p !== null)));
           let partToDesc: Record<string, string> = {};
           if (partNumbers.length) {
             const { data: itemsData, error: itemsErr } = await supabase
               .from("items")
               .select("part_number, description")
-              .in("part_number", partNumbers as any);
+              .in("part_number", partNumbers);
             if (itemsErr) throw itemsErr;
-            partToDesc = Object.fromEntries(((itemsData as any[]) || []).map(it => [String(it.part_number), it.description]));
+            partToDesc = Object.fromEntries(((itemsData as Array<{ part_number: string; description: string }>) || []).map(it => [String(it.part_number), it.description]));
           }
           // Fetch serials for these part numbers for this receipt
-          let serialsByPart: Record<string, string[]> = {};
+          const serialsByPart: Record<string, string[]> = {};
           if (rows.length) {
             const { data: serialsData, error: serialsErr } = await supabase
               .from("item_serials")
               .select("part_number, serial_number")
               .eq("receipt_id", receiptId)
-              .in("part_number", partNumbers as any);
+              .in("part_number", partNumbers);
             if (serialsErr) throw serialsErr;
-            for (const s of (serialsData as any[]) || []) {
+            for (const s of (serialsData as Array<{ part_number: string; serial_number: string }>) || []) {
               const key = String(s.part_number);
               if (!serialsByPart[key]) serialsByPart[key] = [];
               serialsByPart[key].push(s.serial_number);
@@ -107,8 +120,8 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             serials: r.part_number ? (serialsByPart[String(r.part_number)] || []) : [],
           })));
         }
-      } catch (e: any) {
-        if (!cancelled) setError(e?.message || "Failed to load receipt");
+      } catch (e: unknown) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load receipt");
       } finally {
         if (!cancelled) setLoading(false);
       }

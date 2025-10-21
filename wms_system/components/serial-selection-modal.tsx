@@ -76,15 +76,15 @@ export function SerialSelectionModal({
         if (!cancelled) {
           setSerials(availableSerials);
         }
-      } catch (e: any) {
-        if (!cancelled) setError(e?.message || "Failed to load serials");
+      } catch (e: unknown) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load serials");
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
 
     return () => { cancelled = true; };
-  }, [open, partNumber, projectCode]);
+  }, [open, partNumber, projectCode, alreadySelected]);
 
   const filteredSerials = serials.filter(serial =>
     serial.serial_number.toLowerCase().includes(search.toLowerCase())
