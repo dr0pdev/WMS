@@ -143,7 +143,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                   const { data, error } = await supabase
                     .from("items")
                     .insert({
-                      part_number: values.partNumber,
+                      part_number: values.partNumber.toUpperCase(),
                       description: values.description,
                       uom: values.unitOfMeasurement,
                       item_group_id: selectedGroup.item_group_id,
@@ -167,7 +167,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                   if (values.hasSerials && quantityNum > 0) {
                     const serialRows: { part_number: string; serial_number: string | null }[] = Array.from(
                       { length: quantityNum },
-                      () => ({ part_number: values.partNumber, serial_number: null })
+                      () => ({ part_number: values.partNumber.toUpperCase(), serial_number: null })
                     );
 
                     const { error: serialsError } = await supabase

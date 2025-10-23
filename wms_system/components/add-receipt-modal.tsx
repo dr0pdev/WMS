@@ -360,7 +360,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   // Prepare lines (filter valid)
                   const validLines = lines
                     .map(l => ({
-                      part_number: l.part_number.trim(),
+                      part_number: l.part_number.trim().toUpperCase(),
                       description: l.description.trim(),
                       uom: l.uom.trim(),
                       quantity: Number(l.quantity),
