@@ -22,6 +22,7 @@ type LineDraft = {
   description: string;
   uom: string;
   quantity: string; // as text
+  item_group_id?: string; // item group selection
   hasSerials?: boolean;
   serialsText?: string; // newline or comma separated
 };
@@ -37,11 +38,17 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   const [lines, setLines] = useState<LineDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Array<{ project_code: number; project_name: string }>>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+  const [vendors, setVendors] = useState<Array<{ vendor_id: number; vendor_name: string }>>([]);
+  const [loadingVendors, setLoadingVendors] = useState(false);
+  const [itemGroups, setItemGroups] = useState<Array<{ item_group_id: number; name: string }>>([]);
+  const [loadingItemGroups, setLoadingItemGroups] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     // initialize a single empty line
-    setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", hasSerials: false, serialsText: "" }]);
+    setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", hasSerials: false, serialsText: "" }]);
     setError(null);
     setBusy(false);
     setPoNumber("");
@@ -50,7 +57,69 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
     setVendorId("");
     setIgpNumber("");
     setNotes("");
+    
+    // Load projects, vendors, and item groups when modal opens
+    loadProjects();
+    loadVendors();
+    loadItemGroups();
   }, [open]);
+
+  const loadProjects = async () => {
+    try {
+      setLoadingProjects(true);
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from("Projects")
+        .select("project_code, project_name")
+        .order("project_name", { ascending: true });
+      
+      if (error) throw error;
+      setProjects(data || []);
+    } catch (err) {
+      console.error("Error loading projects:", err);
+      setProjects([]);
+    } finally {
+      setLoadingProjects(false);
+    }
+  };
+
+  const loadVendors = async () => {
+    try {
+      setLoadingVendors(true);
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from("Vendors")
+        .select("vendor_id, vendor_name")
+        .order("vendor_name", { ascending: true });
+      
+      if (error) throw error;
+      setVendors(data || []);
+    } catch (err) {
+      console.error("Error loading vendors:", err);
+      setVendors([]);
+    } finally {
+      setLoadingVendors(false);
+    }
+  };
+
+  const loadItemGroups = async () => {
+    try {
+      setLoadingItemGroups(true);
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from("item_groups")
+        .select("item_group_id, name")
+        .order("name", { ascending: true });
+      
+      if (error) throw error;
+      setItemGroups(data || []);
+    } catch (err) {
+      console.error("Error loading item groups:", err);
+      setItemGroups([]);
+    } finally {
+      setLoadingItemGroups(false);
+    }
+  };
 
   const canSubmit = useMemo(() => {
     if (busy) return false;
@@ -60,7 +129,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   }, [busy, vendorId, lines]);
 
   const handleAddLine = () => {
-    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", hasSerials: false, serialsText: "" }]);
+    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", hasSerials: false, serialsText: "" }]);
   };
 
   const handleRemoveLine = (key: string) => {
@@ -92,12 +161,39 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                 <Input id="poType" value={poType} onChange={(e) => setPoType(e.target.value)} placeholder="e.g., STANDARD" />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="projectCode">Project Code</Label>
-                <Input id="projectCode" value={projectCode} onChange={(e) => setProjectCode(e.target.value)} placeholder="optional" />
+                <Label htmlFor="projectCode">Project</Label>
+                <select
+                  id="projectCode"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={projectCode}
+                  onChange={(e) => setProjectCode(e.target.value)}
+                  disabled={loadingProjects}
+                >
+                  <option value="">Select a project (optional)</option>
+                  {projects.map((project) => (
+                    <option key={project.project_code} value={project.project_code}>
+                      {project.project_name} ({project.project_code})
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="vendorId">Vendor ID</Label>
-                <Input id="vendorId" value={vendorId} onChange={(e) => setVendorId(e.target.value)} placeholder="required" />
+                <Label htmlFor="vendorId">Vendor</Label>
+                <select
+                  id="vendorId"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={vendorId}
+                  onChange={(e) => setVendorId(e.target.value)}
+                  disabled={loadingVendors}
+                  required
+                >
+                  <option value="">Select a vendor (required)</option>
+                  {vendors.map((vendor) => (
+                    <option key={vendor.vendor_id} value={vendor.vendor_id}>
+                      {vendor.vendor_name} ({vendor.vendor_id})
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="igpNumber">IGP Number</Label>
@@ -116,6 +212,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                     <TableHead className="w-[200px]">Part Number</TableHead>
                     <TableHead>Description</TableHead>
                     <TableHead className="w-[140px]">UOM</TableHead>
+                    <TableHead className="w-[160px]">Item Group</TableHead>
                     <TableHead className="w-[140px] text-right">Quantity</TableHead>
                     <TableHead className="w-[120px] text-center">Has Serials</TableHead>
                     <TableHead className="w-[280px]">Serial Numbers</TableHead>
@@ -133,6 +230,21 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                       </TableCell>
                       <TableCell>
                         <Input value={ln.uom} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, uom: e.target.value } : l))} placeholder="e.g. pcs" />
+                      </TableCell>
+                      <TableCell>
+                        <select
+                          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                          value={ln.item_group_id || ""}
+                          onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, item_group_id: e.target.value } : l))}
+                          disabled={loadingItemGroups}
+                        >
+                          <option value="">Select item group</option>
+                          {itemGroups.map((group) => (
+                            <option key={group.item_group_id} value={group.item_group_id}>
+                              {group.name}
+                            </option>
+                          ))}
+                        </select>
                       </TableCell>
                       <TableCell>
                         <Input type="number" min="0" className="text-right" value={ln.quantity} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, quantity: e.target.value } : l))} placeholder="0" />
@@ -174,6 +286,50 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   setError(null);
                   setBusy(true);
                   const supabase = await createClient();
+                  // Validate vendor exists
+                  const { data: vendorExists, error: vendorCheckError } = await supabase
+                    .from("Vendors")
+                    .select("vendor_id")
+                    .eq("vendor_id", Number(vendorId))
+                    .maybeSingle();
+                  
+                  if (vendorCheckError) {
+                    setError("Failed to validate vendor");
+                    setBusy(false);
+                    toast.error("Failed to validate vendor");
+                    return;
+                  }
+                  
+                  if (!vendorExists) {
+                    setError("Selected vendor does not exist");
+                    setBusy(false);
+                    toast.error("Selected vendor does not exist");
+                    return;
+                  }
+
+                  // Validate project exists if provided
+                  if (projectCode) {
+                    const { data: projectExists, error: projectCheckError } = await supabase
+                      .from("Projects")
+                      .select("project_code")
+                      .eq("project_code", Number(projectCode))
+                      .maybeSingle();
+                    
+                    if (projectCheckError) {
+                      setError("Failed to validate project");
+                      setBusy(false);
+                      toast.error("Failed to validate project");
+                      return;
+                    }
+                    
+                    if (!projectExists) {
+                      setError("Selected project does not exist");
+                      setBusy(false);
+                      toast.error("Selected project does not exist");
+                      return;
+                    }
+                  }
+
                   // Insert header
                   const { data: hdrIns, error: hdrErr } = await supabase
                     .from("ReceiptHeaders")
@@ -187,16 +343,28 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                     })
                     .select("receipt_id")
                     .single();
-                  if (hdrErr) { setError(hdrErr.message || "Failed to create receipt header"); setBusy(false); toast.error(hdrErr.message || "Failed to create receipt header"); return; }
+                  
+                  if (hdrErr) {
+                    if (hdrErr.code === '23503') {
+                      setError("Invalid project or vendor ID. Please check your selections.");
+                      toast.error("Invalid project or vendor ID");
+                    } else {
+                      setError(hdrErr.message || "Failed to create receipt header");
+                      toast.error(hdrErr.message || "Failed to create receipt header");
+                    }
+                    setBusy(false);
+                    return;
+                  }
                   const receiptId = hdrIns?.receipt_id as number;
 
                   // Prepare lines (filter valid)
                   const validLines = lines
                     .map(l => ({
-                      part_number: l.part_number.trim(),
+                      part_number: l.part_number.trim().toUpperCase(),
                       description: l.description.trim(),
                       uom: l.uom.trim(),
                       quantity: Number(l.quantity),
+                      item_group_id: l.item_group_id ? Number(l.item_group_id) : null,
                       hasSerials: !!l.hasSerials,
                       serials: (l.serialsText || "").split(/\r?\n|,/g).map(s => s.trim()).filter(s => s.length > 0),
                     }))
@@ -247,7 +415,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                           description: v.description || v.part_number,
                           uom: v.uom || "pcs",
                           quantity: v.quantity,
-                          item_group_id: null,
+                          item_group_id: v.item_group_id,
                           project_code: projectCode ? Number(projectCode) : null,
                         });
                       if (insErr) { setError(insErr.message || "Failed to create new item"); setBusy(false); toast.error(insErr.message || "Failed to create new item"); return; }

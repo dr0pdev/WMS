@@ -484,16 +484,16 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
             Page {table.getState().pagination.pageIndex + 1} of{" "}
             {table.getPageCount()}
           </div>
-          <div><Button
+          <Button
             variant="outline"
             size="sm"
             onClick={() => table.nextPage()}
-
+            disabled={!table.getCanNextPage()}
           >
             Next
             <ChevronRight className="h-4 w-4" />
           </Button>
-        </div></div>
+        </div>
         <div className="absolute right-0">
           <Button variant="outline" size="sm" onClick={handleExportCsv}>
             Export CSV
