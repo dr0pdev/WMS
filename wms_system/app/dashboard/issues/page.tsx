@@ -18,6 +18,7 @@ export default function IssuesPage() {
     project_code: string | null;
     ogp_number: string | null;
     dc_number: string | null;
+    notes: string | null;
   }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +42,8 @@ export default function IssuesPage() {
             issue_date,
             project_code,
             ogp_number,
-            dc_number
+            dc_number,
+            notes
           `)
           .order("issue_date", { ascending: false });
         
@@ -64,6 +66,7 @@ export default function IssuesPage() {
             project_code: r.project_code,
             ogp_number: r.ogp_number,
             dc_number: r.dc_number,
+            notes: r.notes,
           }));
           console.log("Issues mapped data:", mapped);
           setRows(mapped);
@@ -116,6 +119,7 @@ export default function IssuesPage() {
                     <TableHead>Project</TableHead>
                     <TableHead>OGP</TableHead>
                     <TableHead>DC</TableHead>
+                    <TableHead>Notes</TableHead>
                     <TableHead className="w-[100px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -167,6 +171,9 @@ export default function IssuesPage() {
                           }}
                         >
                           {r.dc_number || ""}
+                        </TableCell>
+                        <TableCell className="max-w-[200px] truncate" title={r.notes || ""}>
+                          {r.notes || ""}
                         </TableCell>
                         <TableCell>
                           <Button

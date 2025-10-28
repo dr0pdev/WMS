@@ -40,6 +40,7 @@ type Item = {
   quantity: number;
   project_code?: string | null;
   item_group_id?: number | null;
+  item_location?: string | null;
   item_groups: {
     name: string;
   } | null;
@@ -99,6 +100,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
         "description",
         "uom",
         "item_group_id",
+        "item_location",
         "project_code",
         "quantity",
       ];
@@ -111,6 +113,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           item.description,
           item.uom,
           String(itemGroupId),
+          item.item_location ?? "",
           item.project_code ?? "",
           String(item.quantity),
         ];
@@ -214,6 +217,29 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
         },
       },
       {
+        accessorKey: "item_location",
+        header: ({ column }) => {
+          return (
+            <Button
+              variant="ghost"
+              onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+              className="h-auto p-0 font-medium"
+            >
+              Location
+              <ArrowUpDown className="ml-2 h-4 w-4" />
+            </Button>
+          );
+        },
+        cell: ({ row }) => {
+          const location = row.getValue("item_location") as string;
+          return <div>{location || "N/A"}</div>;
+        },
+        filterFn: (row, id, value) => {
+          const location = (row.getValue("item_location") as string) || "";
+          return location.toLowerCase().includes(value.toLowerCase());
+        },
+      },
+      {
         accessorKey: "project_code",
         header: ({ column }) => {
           return (
@@ -228,8 +254,14 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           );
         },
         cell: ({ row }) => {
-          const code = (row.getValue("project_code") as string) || "";
-          return <div>{code}</div>;
+          const code = row.getValue("project_code");
+          const codeStr = code ? String(code) : "";
+          return <div>{codeStr}</div>;
+        },
+        filterFn: (row, id, value) => {
+          const code = row.getValue("project_code");
+          const codeStr = code ? String(code) : "";
+          return codeStr.toLowerCase().includes(value.toLowerCase());
         },
       },
       {

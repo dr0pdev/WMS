@@ -23,6 +23,7 @@ type LineDraft = {
   uom: string;
   quantity: string; // as text
   item_group_id?: string; // item group selection
+  item_location?: string; // item location
   hasSerials?: boolean;
   serialsText?: string; // newline or comma separated
 };
@@ -48,7 +49,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   useEffect(() => {
     if (!open) return;
     // initialize a single empty line
-    setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", hasSerials: false, serialsText: "" }]);
+    setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]);
     setError(null);
     setBusy(false);
     setPoNumber("");
@@ -129,7 +130,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   }, [busy, vendorId, lines]);
 
   const handleAddLine = () => {
-    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", hasSerials: false, serialsText: "" }]);
+    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]);
   };
 
   const handleRemoveLine = (key: string) => {
@@ -141,7 +142,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-3xl">
+      <div className="relative z-10 w-full max-w-7xl">
         <Card>
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle>New Receipt</CardTitle>
@@ -213,6 +214,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                     <TableHead>Description</TableHead>
                     <TableHead className="w-[140px]">UOM</TableHead>
                     <TableHead className="w-[160px]">Item Group</TableHead>
+                    <TableHead className="w-[160px]">Location</TableHead>
                     <TableHead className="w-[140px] text-right">Quantity</TableHead>
                     <TableHead className="w-[120px] text-center">Has Serials</TableHead>
                     <TableHead className="w-[280px]">Serial Numbers</TableHead>
@@ -245,6 +247,13 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                             </option>
                           ))}
                         </select>
+                      </TableCell>
+                      <TableCell>
+                        <Input 
+                          value={ln.item_location || ""} 
+                          onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, item_location: e.target.value } : l))} 
+                          placeholder="e.g. A1-B2-C3" 
+                        />
                       </TableCell>
                       <TableCell>
                         <Input type="number" min="0" className="text-right" value={ln.quantity} onChange={(e) => setLines(prev => prev.map(l => l.key === ln.key ? { ...l, quantity: e.target.value } : l))} placeholder="0" />
@@ -365,6 +374,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                       uom: l.uom.trim(),
                       quantity: Number(l.quantity),
                       item_group_id: l.item_group_id ? Number(l.item_group_id) : null,
+                      item_location: l.item_location?.trim() || null,
                       hasSerials: !!l.hasSerials,
                       serials: (l.serialsText || "").split(/\r?\n|,/g).map(s => s.trim()).filter(s => s.length > 0),
                     }))
@@ -416,6 +426,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                           uom: v.uom || "pcs",
                           quantity: v.quantity,
                           item_group_id: v.item_group_id,
+                          item_location: v.item_location,
                           project_code: projectCode ? Number(projectCode) : null,
                         });
                       if (insErr) { setError(insErr.message || "Failed to create new item"); setBusy(false); toast.error(insErr.message || "Failed to create new item"); return; }

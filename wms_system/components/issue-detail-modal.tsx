@@ -30,6 +30,7 @@ type IssueHeader = {
   project_code: string | null;
   ogp_number: string | null;
   dc_number: string | null;
+  notes: string | null;
 };
 
 export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalProps) {
@@ -61,7 +62,8 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             issue_date,
             project_code,
             ogp_number,
-            dc_number
+            dc_number,
+            notes
           `)
           .eq("issue_id", issueId)
           .single();
@@ -178,6 +180,13 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
                     <div className="text-sm">{header.dc_number || "—"}</div>
                   </div>
                 </div>
+
+                {header.notes && (
+                  <div className="text-sm">
+                    <div className="text-muted-foreground">Notes</div>
+                    <div className="whitespace-pre-wrap">{header.notes}</div>
+                  </div>
+                )}
 
                 {/* Issue Lines Table */}
                 <div>

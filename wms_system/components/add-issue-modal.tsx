@@ -47,6 +47,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   const [, setAvailableSerials] = useState<Record<string, SerialRow[]>>({});
   const [ogpNumber, setOgpNumber] = useState("");
   const [dcNumber, setDcNumber] = useState("");
+  const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
   const [serialModalOpen, setSerialModalOpen] = useState(false);
@@ -63,6 +64,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
     setAvailableSerials({});
     setOgpNumber("");
     setDcNumber("");
+    setNotes("");
     setError(null);
     setPage(0);
     setSerialModalOpen(false);
@@ -261,6 +263,16 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   onChange={(e) => setDcNumber(e.target.value)}
                 />
               </div>
+
+              <div className="space-y-1 md:col-span-2">
+                <Label htmlFor="notes">Notes</Label>
+                <Input
+                  id="notes"
+                  placeholder="Enter notes (optional)"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="rounded-md border">
@@ -414,6 +426,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                       issue_date: today,
                       ogp_number: ogpNumber.trim() || null,
                       dc_number: dcNumber.trim() || null,
+                      notes: notes.trim() || null,
                     })
                     .select("issue_id")
                     .limit(1);

@@ -34,6 +34,7 @@ export default function ItemsPage() {
   const [filterDesc, setFilterDesc] = useState("");
   const [filterGroup, setFilterGroup] = useState("");
   const [filterProject, setFilterProject] = useState("");
+  const [filterLocation, setFilterLocation] = useState("");
   const [filterUom, setFilterUom] = useState("");
   const [filterQtyMin, setFilterQtyMin] = useState("");
   const [filterQtyMax, setFilterQtyMax] = useState("");
@@ -56,6 +57,7 @@ export default function ItemsPage() {
     quantity: number;
     item_group_name: string;
     project_code: string;
+    item_location: string;
   }>>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
@@ -76,6 +78,7 @@ export default function ItemsPage() {
           quantity,
           project_code,
           item_group_id,
+          item_location,
           item_groups!item_group_id (
             name
           )
@@ -209,6 +212,11 @@ export default function ItemsPage() {
                   onChange={(e) => setFilterProject(e.target.value)}
                 />
                 <Input
+                  placeholder="Filter location"
+                  value={filterLocation}
+                  onChange={(e) => setFilterLocation(e.target.value)}
+                />
+                <Input
                   placeholder="Filter UOM"
                   value={filterUom}
                   onChange={(e) => setFilterUom(e.target.value)}
@@ -243,6 +251,7 @@ export default function ItemsPage() {
                                     .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                     .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
                                     .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                    .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
                                     .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                     .filter((it) => {
                                       const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -259,6 +268,7 @@ export default function ItemsPage() {
                                     .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                     .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
                                     .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                    .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
                                     .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                     .filter((it) => {
                                       const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -277,6 +287,7 @@ export default function ItemsPage() {
                             <TableHead>Description</TableHead>
                             <TableHead>UOM</TableHead>
                             <TableHead>Item Group</TableHead>
+                            <TableHead>Location</TableHead>
                             <TableHead>Project</TableHead>
                             <TableHead className="text-right">Qty</TableHead>
                           </TableRow>
@@ -295,6 +306,7 @@ export default function ItemsPage() {
                             .filter((it) =>
                               it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === ""
                             )
+                            .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
                             .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                             .filter((it) => {
                               const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
@@ -313,6 +325,7 @@ export default function ItemsPage() {
                                 <TableCell>{it.description}</TableCell>
                                 <TableCell>{it.uom}</TableCell>
                                 <TableCell>{it.item_groups?.name || ""}</TableCell>
+                                <TableCell>{it.item_location || ""}</TableCell>
                                 <TableCell>{it.project_code || ""}</TableCell>
                                 <TableCell className="text-right">
                                   <Input
@@ -582,6 +595,7 @@ export default function ItemsPage() {
                                       const quantity = Number(r[headerIndex["quantity"]] ?? "0") || 0;
                                       const itemGroupName = r[headerIndex["item_group"]] ?? r[headerIndex["item_group_name"]] ?? "";
                                       const projectCode = r[headerIndex["project_code"]] ?? "";
+                                      const itemLocation = r[headerIndex["item_location"]] ?? r[headerIndex["location"]] ?? "";
                                       
                                       return {
                                         part_number: partNumber,
@@ -590,6 +604,7 @@ export default function ItemsPage() {
                                         quantity: quantity,
                                         item_group_name: itemGroupName,
                                         project_code: projectCode,
+                                        item_location: itemLocation,
                                         row_index: idx + 2 // +2 because we skip header and 0-indexed
                                       };
                                     });
@@ -636,6 +651,7 @@ export default function ItemsPage() {
                               <TableHead>Description</TableHead>
                               <TableHead>UOM</TableHead>
                               <TableHead>Item Group</TableHead>
+                              <TableHead>Location</TableHead>
                               <TableHead>Project Code</TableHead>
                               <TableHead className="text-right">Quantity</TableHead>
                             </TableRow>
@@ -648,13 +664,14 @@ export default function ItemsPage() {
                                   <TableCell>{it.description}</TableCell>
                                   <TableCell>{it.uom}</TableCell>
                                   <TableCell>{it.item_group_name || ""}</TableCell>
+                                  <TableCell>{it.item_location || ""}</TableCell>
                                   <TableCell>{it.project_code || ""}</TableCell>
                                   <TableCell className="text-right">{it.quantity}</TableCell>
                                 </TableRow>
                               ))
                             ) : (
                               <TableRow>
-                                <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
+                                <TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">
                                   No CSV loaded. Click &quot;Import CSV&quot; to select a file.
                                 </TableCell>
                               </TableRow>
@@ -697,6 +714,7 @@ export default function ItemsPage() {
                                 quantity: row.quantity,
                                 item_group_id: row.item_group_name ? nameToGroupId[row.item_group_name] ?? null : null,
                                 project_code: row.project_code || null,
+                                item_location: row.item_location || null,
                               }));
 
                               // Batch insert for performance
