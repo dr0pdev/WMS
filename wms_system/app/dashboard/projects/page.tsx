@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { MoveItemModal } from "@/components/move-item-modal";
 
 type Project = {
   project_code: string;
@@ -73,6 +74,8 @@ export default function ProjectsPage() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectStatus, setNewProjectStatus] = useState("ACTIVE");
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [selectedItemForMove, setSelectedItemForMove] = useState<ProjectItem | null>(null);
 
   const fetchProjects = async () => {
     try {
@@ -200,27 +203,63 @@ export default function ProjectsPage() {
       setIssuesLoading(true);
       const supabase = await createClient();
       
-      const { data, error } = await supabase
-        .from("Issues")
+      // First get the issue headers for this project
+      const { data: headers, error: headersError } = await supabase
+        .from("IssuesHeaders")
         .select(`
           issue_id,
           issue_date,
-          part_number,
-          quantity,
           ogp_number,
-          dc_number,
-          items!part_number (
-            description
-          )
+          dc_number
         `)
         .eq("project_code", projectCode)
         .order("issue_date", { ascending: false });
 
-      if (error) {
-        throw error;
+      if (headersError) {
+        throw headersError;
       }
 
-      setProjectIssues((data || []) as unknown as ProjectIssue[]);
+      if (!headers || headers.length === 0) {
+        setProjectIssues([]);
+        return;
+      }
+
+      // Get the issue lines for these headers
+      const issueIds = headers.map(h => h.issue_id);
+      const { data: lines, error: linesError } = await supabase
+        .from("IssuesLines")
+        .select(`
+          issue_line_id,
+          issue_id,
+          part_number,
+          quantity,
+          items!part_number (
+            description
+          )
+        `)
+        .in("issue_id", issueIds);
+
+      if (linesError) {
+        throw linesError;
+      }
+
+      // Combine headers with lines to create the final data structure
+      const combinedData = headers.map(header => {
+        const headerLines = lines?.filter(line => line.issue_id === header.issue_id) || [];
+        return headerLines.map(line => ({
+          issue_id: header.issue_id,
+          issue_date: header.issue_date,
+          part_number: line.part_number,
+          quantity: line.quantity,
+          ogp_number: header.ogp_number,
+          dc_number: header.dc_number,
+          items: line.items && Array.isArray(line.items) && line.items.length > 0 
+            ? { description: line.items[0].description } 
+            : null
+        }));
+      }).flat();
+
+      setProjectIssues(combinedData as ProjectIssue[]);
     } catch (err: unknown) {
       console.error("Error fetching project issues:", err);
       setProjectIssues([]);
@@ -241,9 +280,15 @@ export default function ProjectsPage() {
   };
 
   const handleMoveItem = (item: ProjectItem) => {
-    // TODO: Implement move item functionality
-    console.log("Move item:", item);
-    // This will open a modal or form to select target project
+    setSelectedItemForMove(item);
+    setMoveModalOpen(true);
+  };
+
+  const handleItemMoved = () => {
+    // Refresh the project items after an item is moved
+    if (selectedProject) {
+      fetchProjectItems(selectedProject.project_code);
+    }
   };
 
   const handleEditItem = (item: ProjectItem) => {
@@ -672,6 +717,18 @@ export default function ProjectsPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* Move Item Modal */}
+      <MoveItemModal
+        open={moveModalOpen}
+        onClose={() => {
+          setMoveModalOpen(false);
+          setSelectedItemForMove(null);
+        }}
+        item={selectedItemForMove}
+        currentProjectCode={selectedProject?.project_code || ""}
+        onItemMoved={handleItemMoved}
+      />
 
     </div>
   );

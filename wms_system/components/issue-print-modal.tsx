@@ -9,9 +9,10 @@ type IssuePrintData = {
     project_code: string | null;
     ogp_number: string | null;
     dc_number: string | null;
-    Projects?: {
+    notes: string | null;
+    Projects?: Array<{
       project_name: string;
-    };
+    }>;
   };
   lines: Array<{
     issue_line_id: number;
@@ -39,6 +40,7 @@ export async function printIssue(issueId: number) {
         project_code,
         ogp_number,
         dc_number,
+        notes,
         Projects!project_code (
           project_name
         )
@@ -261,7 +263,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           <div class="document-title">
             <h1>Delivery Challan</h1>
             <div class="recipient-info">
-              ${printContent.header.Projects?.project_name || 'Project Name'}<br>
+              ${printContent.header.Projects?.[0]?.project_name || 'Project Name'}<br>
               ${printContent.header.project_code || 'Project Code'}
             </div>
           </div>
@@ -281,6 +283,13 @@ function generatePrintHTML(printContent: IssuePrintData): string {
             <span>${printContent.header.ogp_number || '—'}</span>
           </div>
         </div>
+        
+        ${printContent.header.notes ? `
+        <div class="notes-section" style="margin: 20px 0; padding: 10px; border: 1px solid #ccc; background-color: #f9f9f9;">
+          <h4 style="margin: 0 0 10px 0; font-size: 14px; font-weight: bold;">Notes:</h4>
+          <p style="margin: 0; font-size: 12px; line-height: 1.4;">${printContent.header.notes}</p>
+        </div>
+        ` : ''}
         
         <table>
           <thead>
