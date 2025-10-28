@@ -19,6 +19,7 @@ type Item = {
   uom: string;
   quantity: number;
   project_code?: string | null;
+  item_location?: string | null;
   item_groups: {
     name: string;
   } | null;

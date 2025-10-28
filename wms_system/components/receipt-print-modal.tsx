@@ -12,12 +12,12 @@ type ReceiptPrintData = {
     vendor_id: string | null;
     igp_number: string | null;
     notes: string | null;
-    Projects?: {
+    Projects?: Array<{
       project_name: string;
-    };
-    Vendors?: {
+    }>;
+    Vendors?: Array<{
       vendor_name: string;
-    };
+    }>;
   };
   lines: Array<{
     receipt_line_id: number;
@@ -101,8 +101,8 @@ export async function printReceipt(receiptId: number) {
         receipt_line_id: line.receipt_line_id,
         part_number: line.part_number,
         quantity: line.quantity,
-        description: line.items?.description || null,
-        uom: line.items?.uom || null,
+        description: line.items?.[0]?.description || null,
+        uom: line.items?.[0]?.uom || null,
         serials: line.serials
       }))
     };
@@ -260,7 +260,7 @@ export async function printReceipt(receiptId: number) {
             <div class="document-title">
               <h1>RECEIPT</h1>
               <div class="recipient-info">
-                ${printContent.header.Projects?.project_name || 'Project Name'}<br>
+                ${printContent.header.Projects?.[0]?.project_name || 'Project Name'}<br>
                 ${printContent.header.project_code || 'Project Code'}
               </div>
             </div>
@@ -281,11 +281,11 @@ export async function printReceipt(receiptId: number) {
             </div>
             <div>
               <label>Project:</label>
-              <span>${printContent.header.Projects?.project_name || printContent.header.project_code || '—'}</span>
+              <span>${printContent.header.Projects?.[0]?.project_name || printContent.header.project_code || '—'}</span>
             </div>
             <div>
               <label>Vendor:</label>
-              <span>${printContent.header.Vendors?.vendor_name || printContent.header.vendor_id || '—'}</span>
+              <span>${printContent.header.Vendors?.[0]?.vendor_name || printContent.header.vendor_id || '—'}</span>
             </div>
             <div>
               <label>IGP Number:</label>

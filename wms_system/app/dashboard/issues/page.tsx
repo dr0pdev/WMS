@@ -60,6 +60,7 @@ export default function IssuesPage() {
             project_code: string | null;
             ogp_number: string | null;
             dc_number: string | null;
+            notes: string | null;
           }> || []).map((r) => ({
             issue_id: r.issue_id,
             issue_date: r.issue_date,
