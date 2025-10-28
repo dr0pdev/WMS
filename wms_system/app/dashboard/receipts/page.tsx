@@ -44,7 +44,7 @@ export default function ReceiptsPage() {
         setError(null);
         const supabase = await createClient();
         let query = supabase
-          .from("ReceiptHeaders")
+          .from("receipt_headers")
           .select(`
             receipt_id,
             created_at,
@@ -53,14 +53,14 @@ export default function ReceiptsPage() {
             project_code,
             igp_number,
             notes,
-            Vendors:Vendors (
+            vendors:vendors (
               vendor_name
             )
           `);
 
         if (sortField === "vendor_name") {
           // Order by vendor name via foreign table
-          query = query.order("vendor_name", { ascending: sortAsc, foreignTable: "Vendors" });
+          query = query.order("vendor_name", { ascending: sortAsc, foreignTable: "vendors" });
         } else {
           query = query.order(sortField, { ascending: sortAsc });
         }
@@ -76,7 +76,7 @@ export default function ReceiptsPage() {
             project_code: string | null;
             igp_number: string | null;
             notes: string | null;
-            Vendors?: { vendor_name: string };
+            vendors?: { vendor_name: string };
           }> | null) ?? [];
           const mapped: ReceiptHeaderRow[] = rows.map((r) => ({
             receipt_id: r.receipt_id,
@@ -84,7 +84,7 @@ export default function ReceiptsPage() {
             po_number: r.po_number ?? null,
             po_type: r.po_type ?? null,
             project_code: r.project_code ?? null,
-            vendor_name: r.Vendors?.vendor_name ?? null,
+            vendor_name: r.vendors?.vendor_name ?? null,
             igp_number: r.igp_number ?? null,
             notes: r.notes ?? null,
           }));

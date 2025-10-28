@@ -75,7 +75,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
         setLoadingProjects(true);
         const supabase = await createClient();
         const { data, error } = await supabase
-          .from("Projects")
+          .from("projects")
           .select("project_code, project_name")
           .order("project_code", { ascending: true });
         if (error) throw error;
@@ -420,7 +420,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   // Create issue header
                   const today = new Date().toISOString().slice(0, 10);
                   const { data: headerRows, error: hdrErr } = await supabase
-                    .from("IssuesHeaders")
+                    .from("issues_headers")
                     .insert({
                       project_code: Number(projectCode),
                       issue_date: today,
@@ -434,39 +434,55 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   const headerId = headerRows?.[0]?.issue_id as number | undefined;
                   if (!headerId) throw new Error("Failed to create issue header");
 
-                  // Create issue lines and get their IDs
+                  // Get item IDs for the parts being issued
+                  const { data: itemsWithIds, error: itemsErr } = await supabase
+                    .from("items")
+                    .select("id, part_number")
+                    .in("part_number", parts)
+                    .eq("project_code", Number(projectCode));
+                  if (itemsErr) throw itemsErr;
+                  
+                  const partToItemId: Record<string, number> = Object.fromEntries(
+                    (itemsWithIds as Array<{ id: number; part_number: string }> || []).map((it) => [it.part_number, it.id])
+                  );
+
+                  // Create issue lines using item_id and get their IDs
                   const lineRows = entries.map(([part, qtyStr]) => ({
                     issue_id: headerId,
-                    part_number: part,
+                    item_id: partToItemId[part],
                     quantity: Number(qtyStr),
                   }));
                   const { data: insertedLines, error: linesErr } = await supabase
-                    .from("IssuesLines")
+                    .from("issues_lines")
                     .insert(lineRows)
-                    .select("issue_line_id, part_number");
+                    .select("issue_line_id, item_id");
                   if (linesErr) throw linesErr;
 
-                  // Decrement stock for each line
-                  for (const { part_number, quantity } of lineRows) {
-                    const currentQty = stockByPart[part_number] ?? 0;
+                  // Decrement stock for each line using item_id
+                  for (const { item_id, quantity } of lineRows) {
+                    // Get the part_number for this item_id to look up current stock
+                    const partNumber = Object.keys(partToItemId).find(key => partToItemId[key] === item_id);
+                    const currentQty = partNumber ? (stockByPart[partNumber] ?? 0) : 0;
                     const newQty = Math.max(0, currentQty - quantity);
                     const { error: updErr } = await supabase
                       .from("items")
                       .update({ quantity: newQty })
-                      .eq("part_number", part_number);
+                      .eq("id", item_id);
                     if (updErr) throw updErr;
                   }
 
                   // Save serial selections for serialized items
                   for (const insertedLine of insertedLines || []) {
-                    const selectedSerialIds = selectedSerials[insertedLine.part_number];
+                    // Find the part_number for this item_id
+                    const partNumber = Object.keys(partToItemId).find(key => partToItemId[key] === insertedLine.item_id);
+                    const selectedSerialIds = partNumber ? selectedSerials[partNumber] : undefined;
                     if (selectedSerialIds && selectedSerialIds.length > 0) {
                       const serialSelections = selectedSerialIds.map(serialId => ({
                         issue_line_id: insertedLine.issue_line_id,
                         serial_id: serialId,
                       }));
                       const { error: serialErr } = await supabase
-                        .from("IssueSerials")
+                        .from("issue_serials")
                         .insert(serialSelections);
                       if (serialErr) throw serialErr;
                     }

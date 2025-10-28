@@ -46,6 +46,10 @@ type VendorsTableProps = {
 export function VendorsTable({ data, loading, onVendorUpdated }: VendorsTableProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+  const [pagination, setPagination] = useState({
+    pageIndex: 0,
+    pageSize: 10,
+  });
   const [openRowId, setOpenRowId] = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState<number | null>(null);
 
@@ -60,7 +64,7 @@ export function VendorsTable({ data, loading, onVendorUpdated }: VendorsTablePro
       
       // Check if vendor has any receipts
       const { data: receipts, error: receiptsError } = await supabase
-        .from("ReceiptHeaders")
+        .from("receipt_headers")
         .select("receipt_id")
         .eq("vendor_id", vendorId)
         .limit(1);
@@ -77,7 +81,7 @@ export function VendorsTable({ data, loading, onVendorUpdated }: VendorsTablePro
 
       // Delete the vendor
       const { error } = await supabase
-        .from("Vendors")
+        .from("vendors")
         .delete()
         .eq("vendor_id", vendorId);
 
@@ -175,6 +179,7 @@ export function VendorsTable({ data, loading, onVendorUpdated }: VendorsTablePro
     columns,
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
+    onPaginationChange: setPagination,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -182,11 +187,7 @@ export function VendorsTable({ data, loading, onVendorUpdated }: VendorsTablePro
     state: {
       sorting,
       columnFilters,
-    },
-    initialState: {
-      pagination: {
-        pageSize: 10,
-      },
+      pagination,
     },
   });
 

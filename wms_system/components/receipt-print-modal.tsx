@@ -12,15 +12,16 @@ type ReceiptPrintData = {
     vendor_id: string | null;
     igp_number: string | null;
     notes: string | null;
-    Projects?: Array<{
+    projects?: Array<{
       project_name: string;
     }>;
-    Vendors?: Array<{
+    vendors?: Array<{
       vendor_name: string;
     }>;
   };
   lines: Array<{
     receipt_line_id: number;
+    item_id: number;
     part_number: string;
     quantity: number;
     description: string | null;
@@ -38,7 +39,7 @@ export async function printReceipt(receiptId: number) {
     
     // Fetch receipt header with project and vendor details
     const { data: headerData, error: headerError } = await supabase
-      .from("ReceiptHeaders")
+      .from("receipt_headers")
       .select(`
         receipt_id,
         created_at,
@@ -48,10 +49,10 @@ export async function printReceipt(receiptId: number) {
         vendor_id,
         igp_number,
         notes,
-        Projects!project_code (
+        projects!project_code (
           project_name
         ),
-        Vendors!vendor_id (
+        vendors!vendor_id (
           vendor_name
         )
       `)
@@ -62,12 +63,13 @@ export async function printReceipt(receiptId: number) {
 
     // Fetch receipt lines with item details
     const { data: linesData, error: linesError } = await supabase
-      .from("ReceiptLines")
+      .from("receipt_lines")
       .select(`
         receipt_line_id,
-        part_number,
+        item_id,
         quantity,
-        items!part_number (
+        items!item_id (
+          part_number,
           description,
           uom
         )
@@ -84,7 +86,7 @@ export async function printReceipt(receiptId: number) {
           serial_id,
           serial_number
         `)
-        .eq("part_number", line.part_number)
+        .eq("item_id", line.item_id)
         .eq("receipt_id", receiptId);
 
       return {
@@ -99,7 +101,8 @@ export async function printReceipt(receiptId: number) {
       header: headerData,
       lines: linesWithSerials.map(line => ({
         receipt_line_id: line.receipt_line_id,
-        part_number: line.part_number,
+        item_id: line.item_id,
+        part_number: line.items?.[0]?.part_number || "",
         quantity: line.quantity,
         description: line.items?.[0]?.description || null,
         uom: line.items?.[0]?.uom || null,
@@ -260,7 +263,7 @@ export async function printReceipt(receiptId: number) {
             <div class="document-title">
               <h1>RECEIPT</h1>
               <div class="recipient-info">
-                ${printContent.header.Projects?.[0]?.project_name || 'Project Name'}<br>
+                ${printContent.header.projects?.[0]?.project_name || 'Project Name'}<br>
                 ${printContent.header.project_code || 'Project Code'}
               </div>
             </div>
@@ -281,11 +284,11 @@ export async function printReceipt(receiptId: number) {
             </div>
             <div>
               <label>Project:</label>
-              <span>${printContent.header.Projects?.[0]?.project_name || printContent.header.project_code || '—'}</span>
+              <span>${printContent.header.projects?.[0]?.project_name || printContent.header.project_code || '—'}</span>
             </div>
             <div>
               <label>Vendor:</label>
-              <span>${printContent.header.Vendors?.[0]?.vendor_name || printContent.header.vendor_id || '—'}</span>
+              <span>${printContent.header.vendors?.[0]?.vendor_name || printContent.header.vendor_id || '—'}</span>
             </div>
             <div>
               <label>IGP Number:</label>

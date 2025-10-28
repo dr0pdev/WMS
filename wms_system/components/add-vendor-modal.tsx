@@ -54,7 +54,7 @@ export function AddVendorModal({ open, onClose, onVendorAdded }: AddVendorModalP
                   
                   // Check if vendor ID already exists
                   const { data: existingVendor, error: checkError } = await supabase
-                    .from("Vendors")
+                    .from("vendors")
                     .select("vendor_id")
                     .eq("vendor_id", Number(values.vendorId))
                     .maybeSingle();
@@ -71,7 +71,7 @@ export function AddVendorModal({ open, onClose, onVendorAdded }: AddVendorModalP
 
                   // Insert the new vendor
                   const { data, error } = await supabase
-                    .from("Vendors")
+                    .from("vendors")
                     .insert({
                       vendor_id: Number(values.vendorId),
                       vendor_name: values.vendorName.trim()

@@ -70,7 +70,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       setLoadingProjects(true);
       const supabase = await createClient();
       const { data, error } = await supabase
-        .from("Projects")
+        .from("projects")
         .select("project_code, project_name")
         .order("project_name", { ascending: true });
       
@@ -89,7 +89,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       setLoadingVendors(true);
       const supabase = await createClient();
       const { data, error } = await supabase
-        .from("Vendors")
+        .from("vendors")
         .select("vendor_id, vendor_name")
         .order("vendor_name", { ascending: true });
       
@@ -159,7 +159,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
               </div>
               <div className="space-y-1">
                 <Label htmlFor="poType">PO Type</Label>
-                <Input id="poType" value={poType} onChange={(e) => setPoType(e.target.value)} placeholder="e.g., STANDARD" />
+                <Input id="poType" value={poType} onChange={(e) => setPoType(e.target.value)} placeholder="e.g., PURCHASE" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="projectCode">Project</Label>
@@ -206,9 +206,9 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
               </div>
             </div>
 
-            <div className="rounded-md border">
+            <div className="rounded-md border max-h-[400px] overflow-y-auto">
               <Table>
-                <TableHeader>
+                <TableHeader className="sticky top-0 bg-background z-10">
                   <TableRow>
                     <TableHead className="w-[200px]">Part Number</TableHead>
                     <TableHead>Description</TableHead>
@@ -297,7 +297,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   const supabase = await createClient();
                   // Validate vendor exists
                   const { data: vendorExists, error: vendorCheckError } = await supabase
-                    .from("Vendors")
+                    .from("vendors")
                     .select("vendor_id")
                     .eq("vendor_id", Number(vendorId))
                     .maybeSingle();
@@ -319,7 +319,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   // Validate project exists if provided
                   if (projectCode) {
                     const { data: projectExists, error: projectCheckError } = await supabase
-                      .from("Projects")
+                      .from("projects")
                       .select("project_code")
                       .eq("project_code", Number(projectCode))
                       .maybeSingle();
@@ -341,7 +341,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
 
                   // Insert header
                   const { data: hdrIns, error: hdrErr } = await supabase
-                    .from("ReceiptHeaders")
+                    .from("receipt_headers")
                     .insert({
                       po_number: poNumber || null,
                       po_type: poType || null,
@@ -402,23 +402,28 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                   }
 
                   // Upsert/update items quantities BEFORE inserting lines to satisfy FK
+                  const itemIdMap: Record<string, number> = {}; // Map part_number to item_id
+                  
                   for (const v of validLines) {
-                    // Check existing item
+                    // Check existing item with matching part_number and project_code
                     const { data: existing, error: exErr } = await supabase
                       .from("items")
-                      .select("part_number, quantity")
+                      .select("id, part_number, quantity")
                       .eq("part_number", v.part_number)
+                      .eq("project_code", projectCode ? Number(projectCode) : null)
                       .maybeSingle();
                     if (exErr) { setError(exErr.message || "Failed to read items"); setBusy(false); toast.error(exErr.message || "Failed to read items"); return; }
+                    
                     if (existing) {
                       const newQty = (existing.quantity ?? 0) + v.quantity;
                       const { error: updErr } = await supabase
                         .from("items")
                         .update({ quantity: newQty })
-                        .eq("part_number", v.part_number);
+                        .eq("id", existing.id);
                       if (updErr) { setError(updErr.message || "Failed to update item quantity"); setBusy(false); toast.error(updErr.message || "Failed to update item quantity"); return; }
+                      itemIdMap[v.part_number] = existing.id;
                     } else {
-                      const { error: insErr } = await supabase
+                      const { data: newItem, error: insErr } = await supabase
                         .from("items")
                         .insert({
                           part_number: v.part_number,
@@ -428,22 +433,25 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                           item_group_id: v.item_group_id,
                           item_location: v.item_location,
                           project_code: projectCode ? Number(projectCode) : null,
-                        });
+                        })
+                        .select("id")
+                        .single();
                       if (insErr) { setError(insErr.message || "Failed to create new item"); setBusy(false); toast.error(insErr.message || "Failed to create new item"); return; }
+                      itemIdMap[v.part_number] = newItem.id;
                     }
                   }
 
-                  // Insert receipt lines AFTER items exist
+                  // Insert receipt lines AFTER items exist using item_id
                   const { error: linesErr } = await supabase
-                    .from("ReceiptLines")
-                    .insert(validLines.map(v => ({ receipt_id: receiptId, part_number: v.part_number, quantity: v.quantity })));
+                    .from("receipt_lines")
+                    .insert(validLines.map(v => ({ receipt_id: receiptId, item_id: itemIdMap[v.part_number], quantity: v.quantity })));
                   if (linesErr) { setError(linesErr.message || "Failed to insert receipt lines"); setBusy(false); toast.error(linesErr.message || "Failed to insert receipt lines"); return; }
 
-                  // Insert item serials for lines that have them
+                  // Insert item serials for lines that have them using item_id
                   const serialRows = validLines
                     .filter(v => v.hasSerials && v.serials.length > 0)
                     .flatMap(v => v.serials.map(sn => ({
-                      part_number: v.part_number,
+                      item_id: itemIdMap[v.part_number],
                       serial_number: sn,
                       project_code: projectCode ? Number(projectCode) : null,
                       receipt_id: receiptId,

@@ -25,6 +25,7 @@ type Header = {
 
 type Line = {
   receipt_line_id: number;
+  item_id: number | null;
   part_number: string | null;
   quantity: number | null;
   description: string | null;
@@ -47,14 +48,14 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
         const supabase = await createClient();
         const [{ data: hdr, error: hdrErr }, { data: ln, error: lnErr }] = await Promise.all([
           supabase
-            .from("ReceiptHeaders")
-            .select(`receipt_id, created_at, po_number, po_type, project_code, igp_number, notes, Vendors:Vendors ( vendor_name )`)
+            .from("receipt_headers")
+            .select(`receipt_id, created_at, po_number, po_type, project_code, igp_number, notes, vendors:vendors ( vendor_name )`)
             .eq("receipt_id", receiptId)
             .limit(1)
             .maybeSingle(),
           supabase
-            .from("ReceiptLines")
-            .select(`receipt_line_id, part_number, quantity`)
+            .from("receipt_lines")
+            .select(`receipt_line_id, item_id, quantity, items!item_id ( part_number )`)
             .eq("receipt_id", receiptId)
             .order("receipt_line_id", { ascending: true }),
         ]);
@@ -69,7 +70,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             project_code: string | null;
             igp_number: string | null;
             notes: string | null;
-            Vendors?: { vendor_name: string };
+            vendors?: { vendor_name: string };
           } | null;
           setHeader(h ? {
             receipt_id: h.receipt_id,
@@ -79,45 +80,47 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             project_code: h.project_code ?? null,
             igp_number: h.igp_number ?? null,
             notes: h.notes ?? null,
-            vendor_name: h?.Vendors?.vendor_name ?? null,
+            vendor_name: h?.vendors?.vendor_name ?? null,
           } : null);
-          const rows = (ln as Array<{
+          const rows = (ln as unknown as Array<{
             receipt_line_id: number;
-            part_number: string | null;
+            item_id: number | null;
             quantity: number | null;
+            items?: { part_number: string };
           }> | null) ?? [];
-          const partNumbers = Array.from(new Set(rows.map(r => r.part_number).filter((p): p is string => p !== null)));
-          let partToDesc: Record<string, string> = {};
-          if (partNumbers.length) {
+          const itemIds = Array.from(new Set(rows.map(r => r.item_id).filter((id): id is number => id !== null)));
+          let itemIdToData: Record<number, { part_number: string; description: string }> = {};
+          if (itemIds.length) {
             const { data: itemsData, error: itemsErr } = await supabase
               .from("items")
-              .select("part_number, description")
-              .in("part_number", partNumbers);
+              .select("id, part_number, description")
+              .in("id", itemIds);
             if (itemsErr) throw itemsErr;
-            partToDesc = Object.fromEntries(((itemsData as Array<{ part_number: string; description: string }>) || []).map(it => [String(it.part_number), it.description]));
+            itemIdToData = Object.fromEntries(((itemsData as Array<{ id: number; part_number: string; description: string }>) || []).map(it => [it.id, { part_number: it.part_number, description: it.description }]));
           }
-          // Fetch serials for these part numbers for this receipt
-          const serialsByPart: Record<string, string[]> = {};
-          if (rows.length) {
+          // Fetch serials for these item_ids for this receipt
+          const serialsByItemId: Record<number, string[]> = {};
+          if (rows.length && itemIds.length) {
             const { data: serialsData, error: serialsErr } = await supabase
               .from("item_serials")
-              .select("part_number, serial_number")
+              .select("item_id, serial_number")
               .eq("receipt_id", receiptId)
-              .in("part_number", partNumbers);
+              .in("item_id", itemIds);
             if (serialsErr) throw serialsErr;
-            for (const s of (serialsData as Array<{ part_number: string; serial_number: string }>) || []) {
-              const key = String(s.part_number);
-              if (!serialsByPart[key]) serialsByPart[key] = [];
-              serialsByPart[key].push(s.serial_number);
+            for (const s of (serialsData as Array<{ item_id: number; serial_number: string }>) || []) {
+              const key = s.item_id;
+              if (!serialsByItemId[key]) serialsByItemId[key] = [];
+              serialsByItemId[key].push(s.serial_number);
             }
           }
 
           setLines(rows.map(r => ({
             receipt_line_id: r.receipt_line_id,
-            part_number: r.part_number ?? null,
+            item_id: r.item_id ?? null,
+            part_number: r.item_id && itemIdToData[r.item_id] ? itemIdToData[r.item_id].part_number : (r.items?.part_number ?? null),
             quantity: r.quantity ?? null,
-            description: r.part_number ? (partToDesc[String(r.part_number)] ?? null) : null,
-            serials: r.part_number ? (serialsByPart[String(r.part_number)] || []) : [],
+            description: r.item_id && itemIdToData[r.item_id] ? itemIdToData[r.item_id].description : null,
+            serials: r.item_id ? (serialsByItemId[r.item_id] || []) : [],
           })));
         }
       } catch (e: unknown) {

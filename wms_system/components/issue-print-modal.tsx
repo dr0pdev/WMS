@@ -10,12 +10,13 @@ type IssuePrintData = {
     ogp_number: string | null;
     dc_number: string | null;
     notes: string | null;
-    Projects?: Array<{
+    projects?: Array<{
       project_name: string;
     }>;
   };
   lines: Array<{
     issue_line_id: number;
+    item_id: number;
     part_number: string;
     quantity: number;
     description: string | null;
@@ -33,7 +34,7 @@ export async function printIssue(issueId: number) {
     
     // Fetch issue header with project details
     const { data: headerData, error: headerError } = await supabase
-      .from("IssuesHeaders")
+      .from("issues_headers")
       .select(`
         issue_id,
         issue_date,
@@ -41,7 +42,7 @@ export async function printIssue(issueId: number) {
         ogp_number,
         dc_number,
         notes,
-        Projects!project_code (
+        projects!project_code (
           project_name
         )
       `)
@@ -52,12 +53,13 @@ export async function printIssue(issueId: number) {
 
     // Fetch issue lines with item details
     const { data: linesData, error: linesError } = await supabase
-      .from("IssuesLines")
+      .from("issues_lines")
       .select(`
         issue_line_id,
-        part_number,
+        item_id,
         quantity,
-        items!part_number (
+        items!item_id (
+          part_number,
           description,
           uom
         )
@@ -72,7 +74,7 @@ export async function printIssue(issueId: number) {
     let serialsData: Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } }> = [];
     if (lineIds.length > 0) {
       const { data: serials, error: serialsError } = await supabase
-        .from("IssueSerials")
+        .from("issue_serials")
         .select(`
           issue_line_id,
           item_serials!inner (
@@ -98,9 +100,10 @@ export async function printIssue(issueId: number) {
       });
     });
 
-    const lines = ((linesData as unknown) as Array<{ issue_line_id: number; part_number: string; quantity: number; items?: { description: string; uom: string } }> || []).map((line) => ({
+    const lines = ((linesData as unknown) as Array<{ issue_line_id: number; item_id: number; quantity: number; items?: { part_number: string; description: string; uom: string } }> || []).map((line) => ({
       issue_line_id: line.issue_line_id,
-      part_number: line.part_number,
+      item_id: line.item_id,
+      part_number: line.items?.part_number || "",
       quantity: line.quantity,
       description: line.items?.description || null,
       uom: line.items?.uom || null,
@@ -263,7 +266,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           <div class="document-title">
             <h1>Delivery Challan</h1>
             <div class="recipient-info">
-              ${printContent.header.Projects?.[0]?.project_name || 'Project Name'}<br>
+              ${printContent.header.projects?.[0]?.project_name || 'Project Name'}<br>
               ${printContent.header.project_code || 'Project Code'}
             </div>
           </div>

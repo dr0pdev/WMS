@@ -60,9 +60,9 @@ export default function DashboardPage() {
 
         const [itemsRes, receiptsRes, issuesRes, projectsRes] = await Promise.all([
           supabase.from("items").select("part_number", { count: "exact", head: true }),
-          supabase.from("ReceiptHeaders").select("receipt_id", { count: "exact", head: true }),
-          supabase.from("IssuesHeaders").select("issue_id", { count: "exact", head: true }),
-          supabase.from("Projects").select("project_code", { count: "exact", head: true }).eq("project_status", "ACTIVE"),
+          supabase.from("receipt_headers").select("receipt_id", { count: "exact", head: true }),
+          supabase.from("issues_headers").select("issue_id", { count: "exact", head: true }),
+          supabase.from("projects").select("project_code", { count: "exact", head: true }).eq("project_status", "ACTIVE"),
         ]);
 
         if (!isCancelled) {
@@ -94,7 +94,7 @@ export default function DashboardPage() {
         const supabase = await createClient();
         // Fetch recent headers with vendor_id
         const { data: headers, error: hdrErr } = await supabase
-          .from("ReceiptHeaders")
+          .from("receipt_headers")
           .select("receipt_id, created_at, po_number, vendor_id")
           .order("created_at", { ascending: false })
           .limit(5);
@@ -106,7 +106,7 @@ export default function DashboardPage() {
         let vendorIdToName: Record<string, string> = {};
         if (vendorIds.length) {
           const { data: vendors, error: vErr } = await supabase
-            .from("Vendors")
+            .from("vendors")
             .select("vendor_id, vendor_name")
             .in("vendor_id", vendorIds);
           if (vErr) throw vErr;
@@ -138,7 +138,7 @@ export default function DashboardPage() {
         setRecentIssuesError(null);
         const supabase = await createClient();
         const { data, error } = await supabase
-          .from("IssuesHeaders")
+          .from("issues_headers")
           .select(`
             issue_id,
             issue_date,
@@ -175,31 +175,48 @@ export default function DashboardPage() {
         const groupIdToName: Record<string, string> = Object.fromEntries((groupsData as Array<{ item_group_id: number; name: string }> || []).map((g) => [String(g.item_group_id), g.name]));
         const { data: itemsData } = await supabase.from("items").select("part_number, item_group_id, quantity");
         const partToGroupName: Record<string, string> = Object.fromEntries((itemsData as Array<{ part_number: string; item_group_id: number; quantity: number }> || []).map((it) => [String(it.part_number), groupIdToName[String(it.item_group_id)] || "Other"]));
-        const { data: hdrs } = await supabase.from("ReceiptHeaders").select("receipt_id, created_at").gte("created_at", sinceISO);
+        const { data: hdrs } = await supabase.from("receipt_headers").select("receipt_id, created_at").gte("created_at", sinceISO);
         const receiptIds = (hdrs as Array<{ receipt_id: number; created_at: string }> || []).map((h) => h.receipt_id);
-        let recLines: Array<{ receipt_id: number; part_number: string; quantity: number }> = [];
+        let recLines: Array<{ receipt_id: number; item_id: number; quantity: number }> = [];
+        let itemIdToPart: Record<number, string> = {};
         if (receiptIds.length) {
-          const { data: rl } = await supabase.from("ReceiptLines").select("receipt_id, part_number, quantity").in("receipt_id", receiptIds);
-          recLines = (rl as Array<{ receipt_id: number; part_number: string; quantity: number }>) || [];
+          const { data: rl } = await supabase.from("receipt_lines").select("receipt_id, item_id, quantity").in("receipt_id", receiptIds);
+          recLines = (rl as Array<{ receipt_id: number; item_id: number; quantity: number }>) || [];
+          // Get part numbers for these items
+          const itemIds = Array.from(new Set(recLines.map(l => l.item_id)));
+          if (itemIds.length) {
+            const { data: itemsData } = await supabase.from("items").select("id, part_number").in("id", itemIds);
+            itemIdToPart = Object.fromEntries((itemsData as Array<{ id: number; part_number: string }> || []).map(i => [i.id, i.part_number]));
+          }
         }
         const recIdToDate: Record<string, string> = Object.fromEntries((hdrs as Array<{ receipt_id: number; created_at: string }> || []).map((h) => [String(h.receipt_id), h.created_at]));
-        // Get issues data from IssuesLines joined with IssuesHeaders
+        // Get issues data from issues_lines joined with issues_headers
         const { data: issuesData } = await supabase
-          .from("IssuesLines")
+          .from("issues_lines")
           .select(`
-            part_number,
+            item_id,
             quantity,
-            IssuesHeaders!inner (
+            issues_headers!inner (
               issue_date
             )
           `)
-          .gte("IssuesHeaders.issue_date", sinceISO);
+          .gte("issues_headers.issue_date", sinceISO);
+        
+        // Get part numbers for issue items
+        let issueItemIdToPart: Record<number, string> = {};
+        if (issuesData && issuesData.length) {
+          const issueItemIds = Array.from(new Set((issuesData as Array<{ item_id: number }>).map(i => i.item_id)));
+          if (issueItemIds.length) {
+            const { data: itemsData } = await supabase.from("items").select("id, part_number").in("id", issueItemIds);
+            issueItemIdToPart = Object.fromEntries((itemsData as Array<{ id: number; part_number: string }> || []).map(i => [i.id, i.part_number]));
+          }
+        }
         
         // Flatten the issues data to match the old structure
-        const issues = ((issuesData as unknown) as Array<{ part_number: string; quantity: number; IssuesHeaders: { issue_date: string } }> || []).map((issue) => ({
-          part_number: issue.part_number,
+        const issues = ((issuesData as unknown) as Array<{ item_id: number; quantity: number; issues_headers: { issue_date: string } }> || []).map((issue) => ({
+          part_number: issueItemIdToPart[issue.item_id] || "",
           quantity: issue.quantity,
-          issue_date: issue.IssuesHeaders.issue_date,
+          issue_date: issue.issues_headers.issue_date,
         }));
         const dayKey = (d: string) => new Date(d).toISOString().slice(0, 10);
         const groupsSet = new Set<string>();
@@ -209,7 +226,8 @@ export default function DashboardPage() {
           const createdAt = recIdToDate[String(r.receipt_id)];
           if (!createdAt) continue;
           const dk = dayKey(createdAt);
-          const g = partToGroupName[String(r.part_number)] || "Other";
+          const partNum = itemIdToPart[r.item_id] || "";
+          const g = partToGroupName[partNum] || "Other";
           groupsSet.add(g);
           const key = `${dk}::${g}`;
           dayGroupToReceipts[key] = (dayGroupToReceipts[key] || 0) + Number(r.quantity || 0);
@@ -236,8 +254,13 @@ export default function DashboardPage() {
           return row;
         });
         const moverMap: Record<string, number> = {};
-        for (const r of recLines) moverMap[String(r.part_number)] = (moverMap[String(r.part_number)] || 0) + Number(r.quantity || 0);
-        for (const is of (issues || [])) moverMap[String(is.part_number)] = (moverMap[String(is.part_number)] || 0) + Number(is.quantity || 0);
+        for (const r of recLines) {
+          const partNum = itemIdToPart[r.item_id] || "";
+          if (partNum) moverMap[partNum] = (moverMap[partNum] || 0) + Number(r.quantity || 0);
+        }
+        for (const is of (issues || [])) {
+          if (is.part_number) moverMap[is.part_number] = (moverMap[is.part_number] || 0) + Number(is.quantity || 0);
+        }
         const movers = Object.entries(moverMap).map(([part_number, movement]) => ({ part_number, movement })).sort((a, b) => b.movement - a.movement).slice(0, 10);
         const groupQty: Record<string, number> = {};
         for (const it of (itemsData as Array<{ item_group_id: number; quantity: number }> || [])) {

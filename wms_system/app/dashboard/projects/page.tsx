@@ -84,7 +84,7 @@ export default function ProjectsPage() {
       const supabase = await createClient();
       
       const { data, error } = await supabase
-        .from("Projects")
+        .from("projects")
         .select("project_code, project_name, project_status")
         .order("project_name", { ascending: true });
 
@@ -139,26 +139,27 @@ export default function ProjectsPage() {
       const supabase = await createClient();
       
       const { data, error } = await supabase
-        .from("ReceiptLines")
+        .from("receipt_lines")
         .select(`
           receipt_id,
-          part_number,
+          item_id,
           quantity,
-          ReceiptHeaders:ReceiptHeaders!inner (
+          receipt_headers:receipt_headers!inner (
             po_number,
             po_type,
             project_code,
             vendor_id,
             igp_number,
-            Vendors:Vendors (
+            vendors:vendors (
               vendor_name
             )
           ),
-          items:items!part_number (
+          items:items!item_id (
+            part_number,
             description
           )
         `)
-        .eq("ReceiptHeaders.project_code", projectCode)
+        .eq("receipt_headers.project_code", projectCode)
         .order("receipt_id", { ascending: false });
 
       if (error) {
@@ -167,27 +168,27 @@ export default function ProjectsPage() {
 
       const rows = ((data as unknown) as Array<{
         receipt_id: number;
-        part_number: string | null;
+        item_id: number | null;
         quantity: number | null;
-        ReceiptHeaders?: {
+        receipt_headers?: {
           po_number: string | null;
           po_type: string | null;
           vendor_id: number | null;
           igp_number: string | null;
-          Vendors?: { vendor_name: string };
+          vendors?: { vendor_name: string };
         };
-        items?: { description: string };
+        items?: { part_number: string; description: string };
       }> | null) ?? [];
       const mapped: ProjectReceipt[] = rows.map((r) => ({
         receipt_id: r.receipt_id,
-        po_number: r.ReceiptHeaders?.po_number ?? null,
-        po_type: r.ReceiptHeaders?.po_type ?? "",
-        part_number: r.part_number ?? "",
-        vendor_id: r.ReceiptHeaders?.vendor_id ?? null,
+        po_number: r.receipt_headers?.po_number ?? null,
+        po_type: r.receipt_headers?.po_type ?? "",
+        part_number: r.items?.part_number ?? "",
+        vendor_id: r.receipt_headers?.vendor_id ?? null,
         quantity: r.quantity ?? 0,
-        igp_number: r.ReceiptHeaders?.igp_number ?? null,
-        items: r.items ?? null,
-        vendor_name: r.ReceiptHeaders?.Vendors?.vendor_name ?? null,
+        igp_number: r.receipt_headers?.igp_number ?? null,
+        items: r.items ? { description: r.items.description } : null,
+        vendor_name: r.receipt_headers?.vendors?.vendor_name ?? null,
       }));
       setProjectReceipts(mapped);
     } catch (err: unknown) {
@@ -205,7 +206,7 @@ export default function ProjectsPage() {
       
       // First get the issue headers for this project
       const { data: headers, error: headersError } = await supabase
-        .from("IssuesHeaders")
+        .from("issues_headers")
         .select(`
           issue_id,
           issue_date,
@@ -227,13 +228,14 @@ export default function ProjectsPage() {
       // Get the issue lines for these headers
       const issueIds = headers.map(h => h.issue_id);
       const { data: lines, error: linesError } = await supabase
-        .from("IssuesLines")
+        .from("issues_lines")
         .select(`
           issue_line_id,
           issue_id,
-          part_number,
+          item_id,
           quantity,
-          items!part_number (
+          items!item_id (
+            part_number,
             description
           )
         `)
@@ -246,17 +248,20 @@ export default function ProjectsPage() {
       // Combine headers with lines to create the final data structure
       const combinedData = headers.map(header => {
         const headerLines = lines?.filter(line => line.issue_id === header.issue_id) || [];
-        return headerLines.map(line => ({
-          issue_id: header.issue_id,
-          issue_date: header.issue_date,
-          part_number: line.part_number,
-          quantity: line.quantity,
-          ogp_number: header.ogp_number,
-          dc_number: header.dc_number,
-          items: line.items && Array.isArray(line.items) && line.items.length > 0 
-            ? { description: line.items[0].description } 
-            : null
-        }));
+        return headerLines.map(line => {
+          const itemData = line.items as unknown as { part_number: string; description: string } | null;
+          return {
+            issue_id: header.issue_id,
+            issue_date: header.issue_date,
+            part_number: itemData?.part_number || "",
+            quantity: line.quantity,
+            ogp_number: header.ogp_number,
+            dc_number: header.dc_number,
+            items: itemData 
+              ? { description: itemData.description } 
+              : null
+          };
+        });
       }).flat();
 
       setProjectIssues(combinedData as ProjectIssue[]);
@@ -307,7 +312,7 @@ export default function ProjectsPage() {
       setCreateBusy(true);
       const supabase = await createClient();
       const { error } = await supabase
-        .from("Projects")
+        .from("projects")
         .insert({
           project_name: newProjectName,
           project_status: newProjectStatus || "ACTIVE",
@@ -335,7 +340,7 @@ export default function ProjectsPage() {
       const nextStatus = project.project_status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
       const supabase = await createClient();
       const { error } = await supabase
-        .from("Projects")
+        .from("projects")
         .update({ project_status: nextStatus })
         .eq("project_code", project.project_code);
       if (error) {

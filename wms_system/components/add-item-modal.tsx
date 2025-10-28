@@ -32,7 +32,7 @@ async function fetchItemGroups() {
 async function fetchProjects() {
   const supabase = await createClient();
   const { data, error } = await supabase
-    .from("Projects")
+    .from("projects")
     .select("project_code, project_name, project_status")
     .order("project_name", { ascending: true });
   if (error) {
@@ -156,8 +156,12 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
 
                   if (error) {
                     console.error("Error inserting item:", error);
-                    if (error.code === '23505') { // Unique constraint violation
-                      setFieldError("partNumber", "Part number already exists");
+                    if (error.code === '23505') { // Unique constraint violation on (part_number, project_code)
+                      if (values.projectCode) {
+                        setFieldError("partNumber", `Part number already exists for this project`);
+                      } else {
+                        setFieldError("partNumber", "Part number already exists for items without a project");
+                      }
                     } else {
                       setGeneralError(error.message || "Failed to save item");
                     }
@@ -166,10 +170,14 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
 
                   // After item insert, optionally create placeholder serial rows equal to quantity
                   const quantityNum = Number(values.quantity);
-                  if (values.hasSerials && quantityNum > 0) {
-                    const serialRows: { part_number: string; serial_number: string | null }[] = Array.from(
+                  if (values.hasSerials && quantityNum > 0 && data && data[0]?.id) {
+                    const serialRows: { item_id: number; serial_number: string | null; project_code: number | null }[] = Array.from(
                       { length: quantityNum },
-                      () => ({ part_number: values.partNumber.toUpperCase(), serial_number: null })
+                      () => ({ 
+                        item_id: data[0].id, 
+                        serial_number: null,
+                        project_code: values.projectCode ? Number(values.projectCode) : null
+                      })
                     );
 
                     const { error: serialsError } = await supabase

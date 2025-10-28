@@ -39,8 +39,8 @@ async function fetchItemGroups() {
 
 async function fetchProjects() {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("Projects")
+  const { data, error} = await supabase
+    .from("projects")
     .select("project_code, project_name, project_status")
     .order("project_name", { ascending: true });
   if (error) {

@@ -56,7 +56,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
 
         // Fetch issue header
         const { data: headerData, error: headerError } = await supabase
-          .from("IssuesHeaders")
+          .from("issues_headers")
           .select(`
             issue_id,
             issue_date,
@@ -72,18 +72,19 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
 
         // Fetch issue lines with item details
         const { data: linesData, error: linesError } = await supabase
-          .from("IssuesLines")
+          .from("issues_lines")
           .select(`
             issue_line_id,
-            part_number,
+            item_id,
             quantity,
-            items!part_number (
+            items!item_id (
+              part_number,
               description,
               uom
             )
           `)
           .eq("issue_id", issueId)
-          .order("issue_line_id", { ascending: true });
+          .order("issue_line_id", { ascending: true});
 
         if (linesError) throw linesError;
 
@@ -92,7 +93,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
         let serialsData: Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } }> = [];
         if (lineIds.length > 0) {
           const { data: serials, error: serialsError } = await supabase
-            .from("IssueSerials")
+            .from("issue_serials")
             .select(`
               issue_line_id,
               item_serials!inner (
@@ -121,9 +122,9 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             });
           });
 
-          const mappedLines = ((linesData as unknown) as Array<{ issue_line_id: number; part_number: string; quantity: number; items?: { description: string; uom: string } }>|| []).map((line) => ({
+          const mappedLines = ((linesData as unknown) as Array<{ issue_line_id: number; item_id: number; quantity: number; items?: { part_number: string; description: string; uom: string } }>|| []).map((line) => ({
             issue_line_id: line.issue_line_id,
-            part_number: line.part_number,
+            part_number: line.items?.part_number || "",
             quantity: line.quantity,
             description: line.items?.description || null,
             uom: line.items?.uom || null,

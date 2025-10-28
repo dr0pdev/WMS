@@ -21,7 +21,6 @@ type SerialSelectionModalProps = {
 type SerialRow = {
   serial_id: number;
   serial_number: string;
-  part_number: string;
 };
 
 export function SerialSelectionModal({ 
@@ -55,18 +54,28 @@ export function SerialSelectionModal({
         setError(null);
         const supabase = await createClient();
 
-        // Get available serials for this part number and project
+        // First get the item_id for this part_number and project
+        const { data: itemData, error: itemError } = await supabase
+          .from("items")
+          .select("id")
+          .eq("part_number", partNumber)
+          .eq("project_code", Number(projectCode))
+          .maybeSingle();
+        
+        if (itemError) throw itemError;
+        if (!itemData) throw new Error("Item not found for this project");
+
+        // Get available serials for this item
         const { data, error } = await supabase
           .from("item_serials")
-          .select("serial_id, serial_number, part_number")
-          .eq("part_number", partNumber)
-          .eq("project_code", Number(projectCode));
+          .select("serial_id, serial_number")
+          .eq("item_id", itemData.id);
 
         if (error) throw error;
 
-        // Filter out already issued serials by checking IssueSerials
+        // Filter out already issued serials by checking issue_serials
         const { data: issuedSerials } = await supabase
-          .from("IssueSerials")
+          .from("issue_serials")
           .select("serial_id")
           .in("serial_id", (data || []).map(s => s.serial_id));
 

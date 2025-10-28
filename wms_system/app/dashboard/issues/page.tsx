@@ -34,9 +34,9 @@ export default function IssuesPage() {
         setError(null);
         const supabase = await createClient();
         
-        // Query only IssuesHeaders for the main table
+        // Query only issues_headers for the main table
         const { data, error } = await supabase
-          .from("IssuesHeaders")
+          .from("issues_headers")
           .select(`
             issue_id,
             issue_date,

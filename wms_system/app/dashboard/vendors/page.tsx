@@ -28,7 +28,7 @@ export default function VendorsPage() {
       const supabase = await createClient();
       
       const { data, error } = await supabase
-        .from("Vendors")
+        .from("vendors")
         .select("vendor_id, vendor_name")
         .order("vendor_id", { ascending: true });
 

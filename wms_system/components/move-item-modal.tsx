@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -57,6 +58,7 @@ export function MoveItemModal({
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(false);
   const [projectsLoading, setProjectsLoading] = useState(false);
+  const [quantityToMove, setQuantityToMove] = useState<number>(0);
 
   const fetchProjects = useCallback(async () => {
     try {
@@ -64,7 +66,7 @@ export function MoveItemModal({
       const supabase = await createClient();
       
       const { data, error } = await supabase
-        .from("Projects")
+        .from("projects")
         .select("project_code, project_name, project_status")
         .neq("project_code", currentProjectCode) // Exclude current project
         .eq("project_status", "ACTIVE") // Only show active projects
@@ -87,8 +89,10 @@ export function MoveItemModal({
   useEffect(() => {
     if (open) {
       fetchProjects();
+      // Initialize quantity to move with current item quantity
+      setQuantityToMove(item?.quantity || 0);
     }
-  }, [open, fetchProjects]);
+  }, [open, fetchProjects, item]);
 
   const handleMove = async () => {
     if (!item || !targetProjectCode) {
@@ -96,24 +100,89 @@ export function MoveItemModal({
       return;
     }
 
+    if (quantityToMove <= 0) {
+      toast.error("Quantity to move must be greater than 0");
+      return;
+    }
+
+    if (quantityToMove > item.quantity) {
+      toast.error("Quantity to move cannot exceed available quantity");
+      return;
+    }
+
     try {
       setLoading(true);
       const supabase = await createClient();
 
-      // Update the item's project_code
-      const { error } = await supabase
+      // Get the current item ID in source project
+      const { data: sourceItem, error: sourceError } = await supabase
         .from("items")
-        .update({ project_code: targetProjectCode })
-        .eq("part_number", item.part_number);
+        .select("id, item_group_id, item_location")
+        .eq("part_number", item.part_number)
+        .eq("project_code", currentProjectCode)
+        .single();
 
-      if (error) {
-        throw error;
+      if (sourceError) throw sourceError;
+
+      if (quantityToMove === item.quantity) {
+        // Moving all quantity - just update project_code
+        const { error } = await supabase
+          .from("items")
+          .update({ project_code: targetProjectCode })
+          .eq("id", sourceItem.id);
+
+        if (error) throw error;
+      } else {
+        // Moving partial quantity - need to split
+        // 1. Reduce quantity in source project
+        const { error: updateError } = await supabase
+          .from("items")
+          .update({ quantity: item.quantity - quantityToMove })
+          .eq("id", sourceItem.id);
+
+        if (updateError) throw updateError;
+
+        // 2. Check if item already exists in target project
+        const { data: targetItem, error: targetCheckError } = await supabase
+          .from("items")
+          .select("id, quantity")
+          .eq("part_number", item.part_number)
+          .eq("project_code", targetProjectCode)
+          .maybeSingle();
+
+        if (targetCheckError) throw targetCheckError;
+
+        if (targetItem) {
+          // Item exists in target - add to quantity
+          const { error: updateTargetError } = await supabase
+            .from("items")
+            .update({ quantity: targetItem.quantity + quantityToMove })
+            .eq("id", targetItem.id);
+
+          if (updateTargetError) throw updateTargetError;
+        } else {
+          // Create new item in target project
+          const { error: insertError } = await supabase
+            .from("items")
+            .insert({
+              part_number: item.part_number,
+              description: item.description,
+              uom: item.uom,
+              quantity: quantityToMove,
+              item_group_id: sourceItem.item_group_id,
+              project_code: targetProjectCode,
+              item_location: sourceItem.item_location,
+            });
+
+          if (insertError) throw insertError;
+        }
       }
 
-      toast.success(`Item ${item.part_number} moved successfully`);
+      toast.success(`${quantityToMove} unit(s) of ${item.part_number} moved successfully`);
       onItemMoved();
       onClose();
       setTargetProjectCode("");
+      setQuantityToMove(0);
     } catch (err: unknown) {
       console.error("Error moving item:", err);
       toast.error("Failed to move item");
@@ -124,6 +193,7 @@ export function MoveItemModal({
 
   const handleClose = () => {
     setTargetProjectCode("");
+    setQuantityToMove(0);
     onClose();
   };
 
@@ -163,7 +233,7 @@ export function MoveItemModal({
                 <p className="font-medium">{item.uom}</p>
               </div>
               <div>
-                <Label className="text-muted-foreground">Quantity</Label>
+                <Label className="text-muted-foreground">Available Quantity</Label>
                 <p className="font-medium">{item.quantity}</p>
               </div>
               <div className="col-span-2">
@@ -171,6 +241,25 @@ export function MoveItemModal({
                 <p className="font-medium">{item.item_groups?.name || "N/A"}</p>
               </div>
             </div>
+          </div>
+
+          {/* Quantity to Move */}
+          <div className="space-y-2">
+            <Label htmlFor="quantity">Quantity to Move</Label>
+            <Input
+              id="quantity"
+              type="number"
+              min="1"
+              max={item.quantity}
+              value={quantityToMove}
+              onChange={(e) => setQuantityToMove(Number(e.target.value))}
+              placeholder="Enter quantity"
+            />
+            {quantityToMove > item.quantity && (
+              <p className="text-sm text-destructive">
+                Cannot exceed available quantity ({item.quantity})
+              </p>
+            )}
           </div>
 
           {/* Target Project Selection */}
@@ -214,7 +303,7 @@ export function MoveItemModal({
           </Button>
           <Button 
             onClick={handleMove} 
-            disabled={loading || !targetProjectCode || projectsLoading}
+            disabled={loading || !targetProjectCode || projectsLoading || quantityToMove <= 0 || quantityToMove > item.quantity}
             className="min-w-[100px]"
           >
             {loading ? "Moving..." : "Move Item"}

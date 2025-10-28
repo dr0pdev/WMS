@@ -34,6 +34,7 @@ import { EditItemModal } from "@/components/edit-item-modal";
 import { toast } from "sonner";
 
 type Item = {
+  id?: number;
   part_number: string;
   description: string;
   uom: string;
@@ -55,6 +56,10 @@ type ItemsTableProps = {
 export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+  const [pagination, setPagination] = useState({
+    pageIndex: 0,
+    pageSize: 10,
+  });
   const [openRowId, setOpenRowId] = useState<string | null>(null);
   const [serialsOpen, setSerialsOpen] = useState(false);
   const [serialsLoading, setSerialsLoading] = useState(false);
@@ -63,8 +68,91 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
   const [serialsPartNumber, setSerialsPartNumber] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editItem, setEditItem] = useState<Item | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
 
-  const handleViewSerials = async (partNumber: string) => {
+  const handleDeleteItem = async (item: Item) => {
+    if (!confirm(`Are you sure you want to delete item "${item.part_number}"? This action cannot be undone.`)) {
+      return;
+    }
+
+    try {
+      setDeleteLoading(item.part_number);
+      setOpenRowId(null);
+      const supabase = await createClient();
+
+      // Check if item has any serials
+      const { data: serials, error: serialsCheckError } = await supabase
+        .from("item_serials")
+        .select("serial_id")
+        .eq("item_id", item.id)
+        .limit(1);
+
+      if (serialsCheckError) {
+        toast.error("Failed to check item dependencies");
+        return;
+      }
+
+      if (serials && serials.length > 0) {
+        toast.error("Cannot delete item with existing serial numbers. Please remove serials first.");
+        return;
+      }
+
+      // Check if item is referenced in receipt_lines
+      const { data: receiptLines, error: receiptCheckError } = await supabase
+        .from("receipt_lines")
+        .select("receipt_line_id")
+        .eq("item_id", item.id)
+        .limit(1);
+
+      if (receiptCheckError) {
+        toast.error("Failed to check item dependencies");
+        return;
+      }
+
+      if (receiptLines && receiptLines.length > 0) {
+        toast.error("Cannot delete item with existing receipt records.");
+        return;
+      }
+
+      // Check if item is referenced in issues_lines
+      const { data: issueLines, error: issueCheckError } = await supabase
+        .from("issues_lines")
+        .select("issue_line_id")
+        .eq("item_id", item.id)
+        .limit(1);
+
+      if (issueCheckError) {
+        toast.error("Failed to check item dependencies");
+        return;
+      }
+
+      if (issueLines && issueLines.length > 0) {
+        toast.error("Cannot delete item with existing issue records.");
+        return;
+      }
+
+      // Delete the item
+      const { error } = await supabase
+        .from("items")
+        .delete()
+        .eq("id", item.id);
+
+      if (error) {
+        toast.error(error.message || "Failed to delete item");
+        return;
+      }
+
+      toast.success(`Item ${item.part_number} deleted successfully`);
+      onItemUpdated?.();
+    } catch (err: unknown) {
+      console.error("Error deleting item:", err);
+      toast.error("Failed to delete item");
+    } finally {
+      setDeleteLoading(null);
+    }
+  };
+
+  const handleViewSerials = async (partNumber: string, itemId?: number) => {
     setOpenRowId(null);
     setSerialsOpen(true);
     setSerialsPartNumber(partNumber);
@@ -73,10 +161,25 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
     try {
       console.log("Fetching serials for part number:", partNumber);
       const supabase = await createClient();
+      
+      // First get the item_id if not provided
+      let actualItemId = itemId;
+      if (!actualItemId) {
+        const { data: itemData, error: itemError } = await supabase
+          .from("items")
+          .select("id")
+          .eq("part_number", partNumber)
+          .limit(1)
+          .maybeSingle();
+        if (itemError) throw itemError;
+        if (!itemData) throw new Error("Item not found");
+        actualItemId = itemData.id;
+      }
+      
       const { data: rows, error } = await supabase
         .from("item_serials")
         .select("serial_number")
-        .eq("part_number", partNumber)
+        .eq("item_id", actualItemId)
         .order("serial_number", { ascending: true, nullsFirst: true });
       if (error) {
         setSerialsError(error.message || "Failed to load serials");
@@ -292,6 +395,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
     columns,
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
+    onPaginationChange: setPagination,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -299,11 +403,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
     state: {
       sorting,
       columnFilters,
-    },
-    initialState: {
-      pagination: {
-        pageSize: 10,
-      },
+      pagination,
     },
   });
 
@@ -401,7 +501,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
                     </TableRow>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" sideOffset={4}>
-                    <DropdownMenuItem onClick={() => handleViewSerials(row.original.part_number)} className="text-blue-600 focus:text-blue-700">
+                    <DropdownMenuItem onClick={() => handleViewSerials(row.original.part_number, row.original.id)} className="text-blue-600 focus:text-blue-700">
                       <Eye className="mr-2 h-4 w-4" />
                       View Serial Numbers
                     </DropdownMenuItem>
@@ -409,9 +509,13 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
                       <Pencil className="mr-2 h-4 w-4" />
                       Edit Details
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => console.log("Delete Item", row.original.part_number)} className="text-red-600 focus:text-red-700">
+                    <DropdownMenuItem 
+                      onClick={() => handleDeleteItem(row.original as Item)} 
+                      className="text-red-600 focus:text-red-700"
+                      disabled={deleteLoading === row.original.part_number}
+                    >
                       <Trash2 className="mr-2 h-4 w-4" />
-                      Delete Item
+                      {deleteLoading === row.original.part_number ? "Deleting..." : "Delete Item"}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>

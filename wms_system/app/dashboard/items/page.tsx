@@ -73,6 +73,7 @@ export default function ItemsPage() {
       const { data, error } = await supabase
         .from("items")
         .select(`
+          id,
           part_number,
           description,
           uom,
@@ -109,7 +110,7 @@ export default function ItemsPage() {
       const supabase = await createClient();
       const [grpRes, projRes] = await Promise.all([
         supabase.from("item_groups").select("item_group_id, name").order("name", { ascending: true }),
-        supabase.from("Projects").select("project_code, project_name").order("project_name", { ascending: true })
+        supabase.from("projects").select("project_code, project_name").order("project_name", { ascending: true })
       ]);
       if (!cancelled) {
         setItemGroups((grpRes.data as Array<{ item_group_id: number; name: string }>) || []);
