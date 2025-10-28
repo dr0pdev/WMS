@@ -20,6 +20,7 @@ type EditItemModalProps = {
     quantity: number;
     item_group_id?: number | null;
     project_code?: string | null;
+    item_location?: string | null;
   } | null;
 };
 
@@ -115,6 +116,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                 quantity: String(item.quantity ?? 0),
                 itemGroupId: item.item_group_id ?? "",
                 projectCode: item.project_code ?? "",
+                itemLocation: item.item_location ?? "",
               }}
               validate={(values) => {
                 const errors: Record<string, string> = {};
@@ -134,6 +136,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                     uom: values.unitOfMeasurement,
                     quantity: Number(values.quantity),
                     project_code: values.projectCode || null,
+                    item_location: values.itemLocation || null,
                   };
                   if (values.itemGroupId === "" || values.itemGroupId === null) {
                     payload.item_group_id = null;
@@ -192,6 +195,12 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                       <Field id="quantity" name="quantity" as={Input} type="number" min="0" />
                       <ErrorMessage name="quantity" component="p" className="text-sm text-red-600" />
                     </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="itemLocation">Item Location (Optional)</Label>
+                    <Field id="itemLocation" name="itemLocation" as={Input} placeholder="e.g. A1-B2-C3, Warehouse Zone 1" />
+                    <ErrorMessage name="itemLocation" component="p" className="text-sm text-red-600" />
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

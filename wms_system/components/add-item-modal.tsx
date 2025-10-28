@@ -112,6 +112,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                 itemGroup: "",
                 projectCode: "",
                 quantity: "",
+                itemLocation: "",
                 hasSerials: false,
               }}
               validate={(values) => {
@@ -148,7 +149,8 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                       uom: values.unitOfMeasurement,
                       item_group_id: selectedGroup.item_group_id,
                       project_code: values.projectCode || null,
-                      quantity: Number(values.quantity)
+                      quantity: Number(values.quantity),
+                      item_location: values.itemLocation || null
                     })
                     .select();
 
@@ -272,6 +274,12 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                     <Label htmlFor="quantity">Quantity</Label>
                     <Field id="quantity" name="quantity" as={Input} type="number" min="0" placeholder="0" />
                     <ErrorMessage name="quantity" component="p" className="text-sm text-red-600" />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="itemLocation">Item Location (Optional)</Label>
+                    <Field id="itemLocation" name="itemLocation" as={Input} placeholder="e.g. A1-B2-C3, Warehouse Zone 1" />
+                    <ErrorMessage name="itemLocation" component="p" className="text-sm text-red-600" />
                   </div>
 
                   <div className="flex items-center gap-2">

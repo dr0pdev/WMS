@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { createClient } from "@/lib/supabase/client";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { AddReceiptModal } from "@/components/add-receipt-modal";
+import { printReceipt } from "@/components/receipt-print-modal";
 
 type ReceiptHeaderRow = {
   receipt_id: number;
@@ -30,6 +31,10 @@ export default function ReceiptsPage() {
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+
+  const handlePrint = (receiptId: number) => {
+    printReceipt(receiptId);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -177,7 +182,13 @@ export default function ReceiptsPage() {
                             <TableCell>{r.igp_number || ""}</TableCell>
                             <TableCell className="max-w-[240px] truncate" title={r.notes || ""}>{r.notes || ""}</TableCell>
                             <TableCell onClick={(e) => e.stopPropagation()}>
-                              <Button variant="outline" size="icon" className="h-8 w-8" title="Print">
+                              <Button 
+                                variant="outline" 
+                                size="icon" 
+                                className="h-8 w-8" 
+                                title="Print"
+                                onClick={() => handlePrint(r.receipt_id)}
+                              >
                                 <Printer className="h-4 w-4" />
                               </Button>
                             </TableCell>
