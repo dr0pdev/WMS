@@ -45,6 +45,9 @@ type Item = {
   item_groups: {
     name: string;
   } | null;
+  projects?: {
+    project_name: string;
+  } | null;
 };
 
 type ItemsTableProps = {
@@ -343,7 +346,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
         },
       },
       {
-        accessorKey: "project_code",
+        accessorKey: "project_name",
         header: ({ column }) => {
           return (
             <Button
@@ -351,20 +354,18 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
               onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
               className="h-auto p-0 font-medium"
             >
-              Project Code
+              Project
               <ArrowUpDown className="ml-2 h-4 w-4" />
             </Button>
           );
         },
         cell: ({ row }) => {
-          const code = row.getValue("project_code");
-          const codeStr = code ? String(code) : "";
-          return <div>{codeStr}</div>;
+          const projectName = row.original.projects?.project_name || "N/A";
+          return <div>{projectName}</div>;
         },
         filterFn: (row, id, value) => {
-          const code = row.getValue("project_code");
-          const codeStr = code ? String(code) : "";
-          return codeStr.toLowerCase().includes(value.toLowerCase());
+          const projectName = row.original.projects?.project_name || "";
+          return projectName.toLowerCase().includes(value.toLowerCase());
         },
       },
       {
@@ -445,9 +446,9 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
         />
         <Input
           placeholder="Filter by project..."
-          value={(table.getColumn("project_code")?.getFilterValue() as string) ?? ""}
+          value={(table.getColumn("project_name")?.getFilterValue() as string) ?? ""}
           onChange={(event) =>
-            table.getColumn("project_code")?.setFilterValue(event.target.value)
+            table.getColumn("project_name")?.setFilterValue(event.target.value)
           }
           className="max-w-sm"
         />
