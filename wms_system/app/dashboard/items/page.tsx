@@ -23,6 +23,9 @@ type Item = {
   item_groups: {
     name: string;
   } | null;
+  projects: {
+    project_name: string;
+  } | null;
 };
 
 export default function ItemsPage() {
@@ -83,6 +86,9 @@ export default function ItemsPage() {
           item_location,
           item_groups!item_group_id (
             name
+          ),
+          projects!project_code (
+            project_name
           )
         `)
         .order("part_number", { ascending: true });
