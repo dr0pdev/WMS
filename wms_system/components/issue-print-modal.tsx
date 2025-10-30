@@ -10,9 +10,9 @@ type IssuePrintData = {
     ogp_number: string | null;
     dc_number: string | null;
     notes: string | null;
-    projects?: Array<{
+    projects?: {
       project_name: string;
-    }>;
+    } | null;
   };
   lines: Array<{
     issue_line_id: number;
@@ -266,8 +266,8 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           <div class="document-title">
             <h1>Delivery Challan</h1>
             <div class="recipient-info">
-              ${printContent.header.projects?.[0]?.project_name || 'Project Name'}<br>
-              ${printContent.header.project_code || 'Project Code'}
+              ${printContent.header.projects?.project_name || 'N/A'}<br>
+              ${printContent.header.project_code || 'N/A'}
             </div>
           </div>
         </div>
@@ -320,10 +320,6 @@ function generatePrintHTML(printContent: IssuePrintData): string {
         </table>
         
         <div class="signatures">
-          <div class="signature-box">
-            <h4>Prepared by</h4>
-            <div class="signature-line"></div>
-          </div>
           <div class="signature-box">
             <h4>Approved By</h4>
             <div class="signature-line"></div>
