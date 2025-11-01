@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
+import { Search, Plus } from "lucide-react";
 
 type AddReceiptModalProps = {
   open: boolean;
@@ -45,9 +46,25 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   const [loadingVendors, setLoadingVendors] = useState(false);
   const [itemGroups, setItemGroups] = useState<Array<{ item_group_id: number; name: string }>>([]);
   const [loadingItemGroups, setLoadingItemGroups] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<Array<{
+    id: number;
+    part_number: string;
+    description: string;
+    uom: string;
+    item_group_id: number | null;
+    item_location: string | null;
+  }>>([]);
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      // Reset search state when modal closes
+      setSearchQuery("");
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
     // initialize a single empty line
     setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]);
     setError(null);
@@ -71,11 +88,17 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       const supabase = await createClient();
       const { data, error } = await supabase
         .from("projects")
-        .select("project_code, project_name")
+        .select("project_code, project_name, is_default")
         .order("project_name", { ascending: true });
       
       if (error) throw error;
-      setProjects(data || []);
+      const projectsData = data || [];
+      setProjects(projectsData);
+      // Find and set the default project code
+      const defaultProject = projectsData.find((p: { is_default?: boolean | null }) => p.is_default === true);
+      if (defaultProject) {
+        setProjectCode(String(defaultProject.project_code));
+      }
     } catch (err) {
       console.error("Error loading projects:", err);
       setProjects([]);
@@ -135,6 +158,66 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
 
   const handleRemoveLine = (key: string) => {
     setLines(prev => prev.length > 1 ? prev.filter(l => l.key !== key) : prev);
+  };
+
+  const handleSearchItems = async (query: string) => {
+    if (!query.trim()) {
+      setSearchResults([]);
+      return;
+    }
+
+    try {
+      setSearching(true);
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from("items")
+        .select("id, part_number, description, uom, item_group_id, item_location")
+        .ilike("part_number", `%${query.trim()}%`)
+        .limit(10);
+      
+      if (error) throw error;
+      setSearchResults(data || []);
+    } catch (err) {
+      console.error("Error searching items:", err);
+      toast.error("Failed to search items");
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleAddItemFromSearch = (item: {
+    id: number;
+    part_number: string;
+    description: string;
+    uom: string;
+    item_group_id: number | null;
+    item_location: string | null;
+  }) => {
+    // Check if item already exists in lines
+    const exists = lines.some(l => l.part_number.toUpperCase() === item.part_number.toUpperCase());
+    if (exists) {
+      toast.info("Item already added to receipt");
+      return;
+    }
+
+    // Add item to lines with all details filled
+    const newLine: LineDraft = {
+      key: crypto.randomUUID(),
+      part_number: item.part_number,
+      description: item.description,
+      uom: item.uom || "",
+      quantity: "",
+      item_group_id: item.item_group_id ? String(item.item_group_id) : "",
+      item_location: item.item_location || "",
+      hasSerials: false,
+      serialsText: "",
+    };
+    
+    setLines(prev => [...prev, newLine]);
+    setSearchQuery("");
+    setSearchResults([]);
+    toast.success(`Added ${item.part_number} to receipt`);
   };
 
   if (!open) return null;
@@ -203,6 +286,59 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
               <div className="space-y-1 md:col-span-3">
                 <Label htmlFor="notes">Notes</Label>
                 <Input id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="optional" />
+              </div>
+            </div>
+
+            {/* Search Items Section */}
+            <div className="mb-4 space-y-2">
+              <Label htmlFor="searchItem">Search Items by Part Number</Label>
+              <div className="relative">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    id="searchItem"
+                    className="pl-9 pr-10"
+                    placeholder="Type part number to search..."
+                    value={searchQuery}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setSearchQuery(value);
+                      handleSearchItems(value);
+                    }}
+                  />
+                </div>
+                {searchResults.length > 0 && (
+                  <div className="absolute z-20 w-full mt-1 bg-background border rounded-md shadow-lg max-h-60 overflow-y-auto">
+                    {searchResults.map((item) => (
+                      <div
+                        key={item.id}
+                        className="px-4 py-2 hover:bg-accent cursor-pointer border-b last:border-b-0"
+                        onClick={() => handleAddItemFromSearch(item)}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex-1">
+                            <div className="font-medium text-sm">{item.part_number}</div>
+                            <div className="text-xs text-muted-foreground">{item.description}</div>
+                            <div className="text-xs text-muted-foreground">
+                              UOM: {item.uom || "N/A"} {item.item_location ? `• Location: ${item.item_location}` : ""}
+                            </div>
+                          </div>
+                          <Plus className="h-4 w-4 text-muted-foreground" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {searching && (
+                  <div className="absolute z-20 w-full mt-1 bg-background border rounded-md shadow-lg p-4 text-sm text-muted-foreground text-center">
+                    Searching...
+                  </div>
+                )}
+                {searchQuery && !searching && searchResults.length === 0 && (
+                  <div className="absolute z-20 w-full mt-1 bg-background border rounded-md shadow-lg p-4 text-sm text-muted-foreground text-center">
+                    No items found
+                  </div>
+                )}
               </div>
             </div>
 

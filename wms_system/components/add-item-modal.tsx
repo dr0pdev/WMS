@@ -33,7 +33,7 @@ async function fetchProjects() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("projects")
-    .select("project_code, project_name, project_status")
+    .select("project_code, project_name, project_status, is_default")
     .order("project_name", { ascending: true });
   if (error) {
     console.error("Error fetching projects:", error);
@@ -48,11 +48,12 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
-  const [projects, setProjects] = useState<{ project_code: string; project_name: string; project_status?: string }[]>([]);
+  const [projects, setProjects] = useState<{ project_code: string; project_name: string; project_status?: string; is_default?: boolean | null }[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
+  const [defaultProjectCode, setDefaultProjectCode] = useState<string>("");
 
   useEffect(() => {
     if (!open || groupsLoaded) return;
@@ -81,7 +82,15 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
       setProjectsError(null);
       const data = await fetchProjects();
       if (!isCancelled) {
-        setProjects(Array.isArray(data) ? data : []);
+        const projectsData = Array.isArray(data) ? data : [];
+        setProjects(projectsData);
+        // Find and set the default project code
+        const defaultProject = projectsData.find(p => p.is_default === true);
+        if (defaultProject) {
+          setDefaultProjectCode(String(defaultProject.project_code));
+        } else {
+          setDefaultProjectCode("");
+        }
         setLoadingProjects(false);
         setProjectsLoaded(true);
       }
@@ -91,6 +100,15 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
       isCancelled = true;
     };
   }, [open, projectsLoaded]);
+
+  useEffect(() => {
+    if (!open) {
+      // Reset loaded flags when modal closes so it reloads on next open
+      setGroupsLoaded(false);
+      setProjectsLoaded(false);
+      setDefaultProjectCode("");
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -105,13 +123,14 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
           </CardHeader>
           <CardContent>
             <Formik
+              enableReinitialize
               initialValues={{
                 partNumber: "",
                 description: "",
-                unitOfMeasurement: "",
+                unitOfMeasurement: "Nos",
                 itemGroup: "",
-                projectCode: "",
-                quantity: "",
+                projectCode: defaultProjectCode,
+                quantity: "1",
                 itemLocation: "",
                 hasSerials: false,
               }}
@@ -193,7 +212,18 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
 
                   console.log("Item saved successfully:", data);
                   toast.success("Item added successfully");
-                  resetForm();
+                  resetForm({
+                    values: {
+                      partNumber: "",
+                      description: "",
+                      unitOfMeasurement: "Nos",
+                      itemGroup: "",
+                      projectCode: defaultProjectCode,
+                      quantity: "1",
+                      itemLocation: "",
+                      hasSerials: false,
+                    }
+                  });
                   onClose();
                   onItemAdded?.();
                   router.refresh();
@@ -232,27 +262,33 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="itemGroup">Item Group</Label>
-                      <Field
-                        id="itemGroup"
-                        name="itemGroup"
-                        as="select"
-                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <option value="" disabled>
-                          {loadingGroups ? "Loading..." : "Select item group"}
-                        </option>
-                        {itemGroups.map((g) => (
-                          <option key={g.item_group_id} value={g.name}>
-                            {g.name}
-                          </option>
-                        ))}
-                      </Field>
-                      {groupsError && (
-                        <p className="text-sm text-red-600">{groupsError}</p>
-                      )}
-                      <ErrorMessage name="itemGroup" component="p" className="text-sm text-red-600" />
+                      <Label htmlFor="quantity">Quantity</Label>
+                      <Field id="quantity" name="quantity" as={Input} type="number" min="0" placeholder="0" />
+                      <ErrorMessage name="quantity" component="p" className="text-sm text-red-600" />
                     </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="itemGroup">Item Group</Label>
+                    <Field
+                      id="itemGroup"
+                      name="itemGroup"
+                      as="select"
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <option value="" disabled>
+                        {loadingGroups ? "Loading..." : "Select item group"}
+                      </option>
+                      {itemGroups.map((g) => (
+                        <option key={g.item_group_id} value={g.name}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </Field>
+                    {groupsError && (
+                      <p className="text-sm text-red-600">{groupsError}</p>
+                    )}
+                    <ErrorMessage name="itemGroup" component="p" className="text-sm text-red-600" />
                   </div>
 
                 <div className="space-y-2">
@@ -277,12 +313,6 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                     <p className="text-sm text-red-600">{projectsError}</p>
                   )}
                 </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="quantity">Quantity</Label>
-                    <Field id="quantity" name="quantity" as={Input} type="number" min="0" placeholder="0" />
-                    <ErrorMessage name="quantity" component="p" className="text-sm text-red-600" />
-                  </div>
 
                   <div className="space-y-2">
                     <Label htmlFor="itemLocation">Item Location (Optional)</Label>
