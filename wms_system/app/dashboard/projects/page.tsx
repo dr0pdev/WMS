@@ -21,6 +21,7 @@ type Project = {
   project_code: string;
   project_name: string;
   project_status: string;
+  is_default?: boolean | null;
 };
 
 type ProjectItem = {
@@ -85,7 +86,7 @@ export default function ProjectsPage() {
       
       const { data, error } = await supabase
         .from("projects")
-        .select("project_code, project_name, project_status")
+        .select("project_code, project_name, project_status, is_default")
         .order("project_name", { ascending: true });
 
       if (error) {
@@ -358,6 +359,47 @@ export default function ProjectsPage() {
     }
   };
 
+  const handleToggleDefaultProject = async (project: Project) => {
+    try {
+      const supabase = await createClient();
+      const newDefaultValue = !project.is_default;
+
+      // If setting this project as default, first unset all other default projects
+      if (newDefaultValue) {
+        const { error: unsetError } = await supabase
+          .from("projects")
+          .update({ is_default: false })
+          .neq("project_code", project.project_code);
+        
+        if (unsetError) {
+          console.error("Failed to unset other default projects", unsetError);
+          toast.error("Failed to update default project");
+          return;
+        }
+      }
+
+      // Update the selected project's default status
+      const { error } = await supabase
+        .from("projects")
+        .update({ is_default: newDefaultValue })
+        .eq("project_code", project.project_code);
+
+      if (error) {
+        console.error("Failed to update default project", error);
+        toast.error(error.message || "Failed to update default project");
+        return;
+      }
+
+      await fetchProjects();
+      // Update selected project if it is the one toggled
+      setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? { ...prev, is_default: newDefaultValue } : prev));
+      toast.success(newDefaultValue ? "Project set as default" : "Project unset as default");
+    } catch (e) {
+      console.error("Unexpected error updating default project", e);
+      toast.error("Unexpected error updating default project");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -385,6 +427,7 @@ export default function ProjectsPage() {
                       <TableHead>Project Code</TableHead>
                       <TableHead>Name</TableHead>
                       <TableHead>Status</TableHead>
+                      <TableHead>Default</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -397,11 +440,20 @@ export default function ProjectsPage() {
                             {p.project_status}
                           </span>
                         </TableCell>
+                        <TableCell>
+                          {p.is_default ? (
+                            <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                              Default
+                            </span>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))}
                     {!projects.length && (
                       <TableRow>
-                        <TableCell colSpan={3} className="h-24 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
                           No projects found.
                         </TableCell>
                       </TableRow>
@@ -444,7 +496,8 @@ export default function ProjectsPage() {
                       <TableHead>Project Code</TableHead>
                       <TableHead>Name</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead className="w-[160px]">Actions</TableHead>
+                      <TableHead>Default</TableHead>
+                      <TableHead className="w-[240px]">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -458,6 +511,15 @@ export default function ProjectsPage() {
                           </span>
                         </TableCell>
                         <TableCell>
+                          {p.is_default ? (
+                            <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                              Default
+                            </span>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
                           <div className="flex gap-2">
                             <Button
                               variant="outline"
@@ -466,13 +528,20 @@ export default function ProjectsPage() {
                             >
                               {p.project_status === "ACTIVE" ? "Set INACTIVE" : "Set ACTIVE"}
                             </Button>
+                            <Button
+                              variant={p.is_default ? "default" : "outline"}
+                              size="sm"
+                              onClick={() => handleToggleDefaultProject(p)}
+                            >
+                              {p.is_default ? "Unset Default" : "Set Default"}
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>
                     ))}
                     {!projects.length && (
                       <TableRow>
-                        <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
                           No projects found.
                         </TableCell>
                       </TableRow>
