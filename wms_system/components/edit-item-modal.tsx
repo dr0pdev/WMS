@@ -136,8 +136,22 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                     uom: values.unitOfMeasurement,
                     quantity: Number(values.quantity),
                     project_code: values.projectCode || null,
-                    item_location: values.itemLocation || null,
                   };
+                  
+                  // Only update item_location if it was explicitly changed
+                  // Preserve the original location if field is left blank/unchanged
+                  const originalLocation = item.item_location || "";
+                  const newLocation = values.itemLocation.trim();
+                  
+                  // Only update if the value actually changed from the original
+                  // Treat empty string and null as equivalent for comparison
+                  const originalNormalized = originalLocation.trim();
+                  if (newLocation !== originalNormalized) {
+                    // User changed the location - update it (empty string becomes null)
+                    payload.item_location = newLocation || null;
+                  }
+                  // If unchanged, don't include item_location in payload to preserve existing value
+                  
                   if (values.itemGroupId === "" || values.itemGroupId === null) {
                     payload.item_group_id = null;
                   } else if (!Number.isNaN(Number(values.itemGroupId))) {
