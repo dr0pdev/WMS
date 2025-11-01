@@ -14,6 +14,7 @@ import {
   FileText,
   FolderKanban,
   Users,
+  Layers,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -23,6 +24,7 @@ interface SidebarProps {
 const navigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Items", href: "/dashboard/items", icon: Package },
+  { name: "Item Groups", href: "/dashboard/item-groups", icon: Layers },
   { name: "Receipts", href: "/dashboard/receipts", icon: Truck },
   { name: "Issues", href: "/dashboard/issues", icon: FileText },
   { name: "Projects", href: "/dashboard/projects", icon: FolderKanban },

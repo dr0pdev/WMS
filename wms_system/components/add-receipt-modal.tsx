@@ -44,7 +44,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [vendors, setVendors] = useState<Array<{ vendor_id: number; vendor_name: string }>>([]);
   const [loadingVendors, setLoadingVendors] = useState(false);
-  const [itemGroups, setItemGroups] = useState<Array<{ item_group_id: number; name: string }>>([]);
+  const [itemGroups, setItemGroups] = useState<Array<{ item_group_id: number; name: string; is_default?: boolean | null }>>([]);
   const [loadingItemGroups, setLoadingItemGroups] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Array<{
@@ -81,6 +81,25 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
     loadVendors();
     loadItemGroups();
   }, [open]);
+
+  // Update lines with default item group after item groups are loaded
+  useEffect(() => {
+    if (!open || itemGroups.length === 0) return;
+    const defaultGroup = itemGroups.find(g => g.is_default === true);
+    if (defaultGroup) {
+      setLines(prev => {
+        // Only update if lines exist and first line doesn't have item_group_id set
+        if (prev.length > 0 && prev[0]?.item_group_id === "") {
+          return prev.map((line, idx) => 
+            idx === 0 
+              ? { ...line, item_group_id: String(defaultGroup.item_group_id) }
+              : line
+          );
+        }
+        return prev;
+      });
+    }
+  }, [open, itemGroups]);
 
   const loadProjects = async () => {
     try {
@@ -132,7 +151,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       const supabase = await createClient();
       const { data, error } = await supabase
         .from("item_groups")
-        .select("item_group_id, name")
+        .select("item_group_id, name, is_default")
         .order("name", { ascending: true });
       
       if (error) throw error;
@@ -153,7 +172,9 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   }, [busy, vendorId, lines]);
 
   const handleAddLine = () => {
-    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]);
+    const defaultGroup = itemGroups.find(g => g.is_default === true);
+    const defaultGroupId = defaultGroup ? String(defaultGroup.item_group_id) : "";
+    setLines(prev => [...prev, { key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: defaultGroupId, item_location: "", hasSerials: false, serialsText: "" }]);
   };
 
   const handleRemoveLine = (key: string) => {

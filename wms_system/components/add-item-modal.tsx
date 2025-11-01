@@ -20,7 +20,7 @@ async function fetchItemGroups() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("item_groups")
-    .select("item_group_id, name")
+    .select("item_group_id, name, is_default")
     .order("name", { ascending: true });
   if (error) {
     console.error("Error fetching item groups:", error);
@@ -44,7 +44,7 @@ async function fetchProjects() {
 
 export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) {
   const router = useRouter();
-  const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string }[]>([]);
+  const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string; is_default?: boolean | null }[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
@@ -54,6 +54,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [defaultProjectCode, setDefaultProjectCode] = useState<string>("");
+  const [defaultItemGroupId, setDefaultItemGroupId] = useState<string>("");
 
   useEffect(() => {
     if (!open || groupsLoaded) return;
@@ -63,7 +64,15 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
       setGroupsError(null);
       const groups = await fetchItemGroups();
       if (!isCancelled) {
-        setItemGroups(Array.isArray(groups) ? groups : []);
+        const groupsData = Array.isArray(groups) ? groups : [];
+        setItemGroups(groupsData);
+        // Find and set the default item group ID
+        const defaultGroup = groupsData.find(g => g.is_default === true);
+        if (defaultGroup) {
+          setDefaultItemGroupId(String(defaultGroup.item_group_id));
+        } else {
+          setDefaultItemGroupId("");
+        }
         setLoadingGroups(false);
         setGroupsLoaded(true);
       }
@@ -107,6 +116,7 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
       setGroupsLoaded(false);
       setProjectsLoaded(false);
       setDefaultProjectCode("");
+      setDefaultItemGroupId("");
     }
   }, [open]);
 
@@ -128,7 +138,10 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                 partNumber: "",
                 description: "",
                 unitOfMeasurement: "Nos",
-                itemGroup: "",
+                itemGroup: defaultItemGroupId ? (() => {
+                  const defaultGroup = itemGroups.find(g => String(g.item_group_id) === defaultItemGroupId);
+                  return defaultGroup?.name || "";
+                })() : "",
                 projectCode: defaultProjectCode,
                 quantity: "1",
                 itemLocation: "",
@@ -217,7 +230,10 @@ export function AddItemModal({ open, onClose, onItemAdded }: AddItemModalProps) 
                       partNumber: "",
                       description: "",
                       unitOfMeasurement: "Nos",
-                      itemGroup: "",
+                      itemGroup: defaultItemGroupId ? (() => {
+                        const defaultGroup = itemGroups.find(g => String(g.item_group_id) === defaultItemGroupId);
+                        return defaultGroup?.name || "";
+                      })() : "",
                       projectCode: defaultProjectCode,
                       quantity: "1",
                       itemLocation: "",
