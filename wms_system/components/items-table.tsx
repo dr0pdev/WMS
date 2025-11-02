@@ -647,12 +647,14 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           onItemUpdated?.();
         }}
         item={editItem ? {
+          id: editItem.id,
           part_number: editItem.part_number,
           description: editItem.description,
           uom: editItem.uom,
           quantity: editItem.quantity,
           item_group_id: editItem.item_group_id ?? null,
           project_code: editItem.project_code ?? null,
+          item_location: editItem.item_location ?? null,
         } : null}
       />
     </div>

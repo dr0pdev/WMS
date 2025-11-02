@@ -14,6 +14,7 @@ type EditItemModalProps = {
   onClose: () => void;
   onItemUpdated?: () => void;
   item: {
+    id?: number;
     part_number: string;
     description: string;
     uom: string;
@@ -131,11 +132,49 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                 try {
                   setGeneralError(null);
                   const supabase = await createClient();
+                  
+                  // Check for unique constraint violation BEFORE updating
+                  // The constraint is on (part_number, project_code)
+                  const newProjectCode = values.projectCode || null;
+                  const newPartNumber = item.part_number; // Part number can't be changed
+                  
+                  // Check if another item with same part_number and project_code exists (excluding current item)
+                  let checkQuery = supabase
+                    .from("items")
+                    .select("id, part_number, project_code")
+                    .eq("part_number", newPartNumber);
+                  
+                  // Handle null project_code comparison properly
+                  if (newProjectCode === null) {
+                    checkQuery = checkQuery.is("project_code", null);
+                  } else {
+                    checkQuery = checkQuery.eq("project_code", newProjectCode);
+                  }
+                  
+                  const { data: existingItems, error: checkError } = await checkQuery;
+                  
+                  if (checkError) {
+                    setGeneralError(checkError.message || "Failed to validate update");
+                    return;
+                  }
+                  
+                  // Filter out the current item being edited
+                  const conflictingItem = existingItems?.find(
+                    (i) => i.id !== item.id
+                  );
+                  
+                  if (conflictingItem) {
+                    setGeneralError(
+                      `An item with part number "${newPartNumber}" and the selected project already exists. Please choose a different project or part number.`
+                    );
+                    return;
+                  }
+                  
                   const payload: Record<string, string | number | null> = {
                     description: values.description,
                     uom: values.unitOfMeasurement,
                     quantity: Number(values.quantity),
-                    project_code: values.projectCode || null,
+                    project_code: newProjectCode,
                   };
                   
                   // Only update item_location if it was explicitly changed
@@ -158,13 +197,32 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                     payload.item_group_id = Number(values.itemGroupId);
                   }
 
-                  const { error } = await supabase
-                    .from("items")
-                    .update(payload)
-                    .eq("part_number", item.part_number);
+                  // Use id if available, otherwise fall back to part_number and original project_code
+                  let updateQuery = supabase.from("items").update(payload);
+                  
+                  if (item.id) {
+                    updateQuery = updateQuery.eq("id", item.id);
+                  } else {
+                    // Fallback: use part_number and original project_code to uniquely identify
+                    updateQuery = updateQuery.eq("part_number", item.part_number);
+                    if (item.project_code === null) {
+                      updateQuery = updateQuery.is("project_code", null);
+                    } else {
+                      updateQuery = updateQuery.eq("project_code", item.project_code);
+                    }
+                  }
+
+                  const { error } = await updateQuery;
 
                   if (error) {
-                    setGeneralError(error.message || "Failed to update item");
+                    // Handle unique constraint violation with a user-friendly message
+                    if (error.code === '23505') {
+                      setGeneralError(
+                        `An item with part number "${item.part_number}" and the selected project already exists. Please choose a different project.`
+                      );
+                    } else {
+                      setGeneralError(error.message || "Failed to update item");
+                    }
                     return;
                   }
 

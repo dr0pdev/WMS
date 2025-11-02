@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
-import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send } from "lucide-react";
+import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send, Pencil } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +16,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { MoveItemModal } from "@/components/move-item-modal";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 
 type Project = {
   project_code: string;
@@ -77,6 +79,11 @@ export default function ProjectsPage() {
   const [newProjectStatus, setNewProjectStatus] = useState("ACTIVE");
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [selectedItemForMove, setSelectedItemForMove] = useState<ProjectItem | null>(null);
+  const [editProjectModalOpen, setEditProjectModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [editProjectName, setEditProjectName] = useState("");
+  const [editProjectBusy, setEditProjectBusy] = useState(false);
+  const [editProjectError, setEditProjectError] = useState<string | null>(null);
 
   const fetchProjects = async () => {
     try {
@@ -400,6 +407,64 @@ export default function ProjectsPage() {
     }
   };
 
+  const handleOpenEditProject = (project: Project) => {
+    setEditingProject(project);
+    setEditProjectName(project.project_name);
+    setEditProjectError(null);
+    setEditProjectModalOpen(true);
+  };
+
+  const handleCloseEditProject = () => {
+    setEditingProject(null);
+    setEditProjectName("");
+    setEditProjectError(null);
+    setEditProjectModalOpen(false);
+  };
+
+  const handleSaveProjectName = async () => {
+    if (!editingProject) return;
+
+    try {
+      setEditProjectError(null);
+      
+      if (!editProjectName.trim()) {
+        setEditProjectError("Project name is required");
+        return;
+      }
+
+      setEditProjectBusy(true);
+      const supabase = await createClient();
+      
+      const { error } = await supabase
+        .from("projects")
+        .update({ project_name: editProjectName.trim() })
+        .eq("project_code", editingProject.project_code);
+
+      if (error) {
+        setEditProjectError(error.message || "Failed to update project name");
+        toast.error(error.message || "Failed to update project name");
+        setEditProjectBusy(false);
+        return;
+      }
+
+      await fetchProjects();
+      // Update selected project if it is the one being edited
+      setSelectedProject((prev) => 
+        prev && prev.project_code === editingProject.project_code 
+          ? { ...prev, project_name: editProjectName.trim() } 
+          : prev
+      );
+      
+      toast.success("Project name updated successfully");
+      handleCloseEditProject();
+    } catch (e: unknown) {
+      setEditProjectError(e instanceof Error ? e.message : "Unexpected error");
+      toast.error(e instanceof Error ? e.message : "Unexpected error");
+    } finally {
+      setEditProjectBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -521,6 +586,15 @@ export default function ProjectsPage() {
                         </TableCell>
                         <TableCell>
                           <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleOpenEditProject(p)}
+                              title="Edit project name"
+                            >
+                              <Pencil className="mr-2 h-4 w-4" />
+                              Edit Name
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
@@ -803,6 +877,67 @@ export default function ProjectsPage() {
         currentProjectCode={selectedProject?.project_code || ""}
         onItemMoved={handleItemMoved}
       />
+
+      {/* Edit Project Name Modal */}
+      <Dialog open={editProjectModalOpen} onOpenChange={(open) => {
+        if (!open) {
+          handleCloseEditProject();
+        } else {
+          setEditProjectModalOpen(true);
+        }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Project Name</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {editProjectError && (
+              <div className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">
+                {editProjectError}
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="edit-project-code">Project Code</Label>
+              <Input
+                id="edit-project-code"
+                value={editingProject?.project_code || ""}
+                disabled
+                className="bg-muted"
+              />
+              <p className="text-xs text-muted-foreground">Project code cannot be changed</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-project-name">Project Name</Label>
+              <Input
+                id="edit-project-name"
+                value={editProjectName}
+                onChange={(e) => setEditProjectName(e.target.value)}
+                placeholder="Enter project name"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !editProjectBusy) {
+                    handleSaveProjectName();
+                  }
+                }}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={handleCloseEditProject}
+                disabled={editProjectBusy}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleSaveProjectName}
+                disabled={editProjectBusy || !editProjectName.trim()}
+              >
+                {editProjectBusy ? "Saving..." : "Save Changes"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
     </div>
   );
