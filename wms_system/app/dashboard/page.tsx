@@ -35,7 +35,7 @@ export default function DashboardPage() {
   const [totalProjects, setTotalProjects] = useState(0);
   const [recentReceipts, setRecentReceipts] = useState<Array<{ receipt_id: number; created_at: string; po_number: string | null; vendor_id: number | null; vendor_name: string | null }>>([]);
   const [recentError, setRecentError] = useState<string | null>(null);
-  const [recentIssues, setRecentIssues] = useState<Array<{ issue_id: number; issue_date: string; part_number: string | null; quantity: number | null; project_code: string | null }>>([]);
+  const [recentIssues, setRecentIssues] = useState<Array<{ issue_id: number; issue_date: string; part_number: string | null; quantity: number | null; project_code: string | null; project_name: string | null }>>([]);
   const [recentIssuesError, setRecentIssuesError] = useState<string | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
@@ -144,19 +144,28 @@ export default function DashboardPage() {
             issue_date,
             project_code,
             ogp_number,
-            dc_number
+            dc_number,
+            projects:projects (
+              project_name
+            )
           `)
           .order("issue_date", { ascending: false })
           .limit(5);
         if (error) throw error;
         if (!isCancelled) {
-          setRecentIssues(((data as Array<{ issue_id: number; issue_date: string; project_code: string | null }>) || []).map(r => ({
-            issue_id: r.issue_id,
-            issue_date: r.issue_date,
-            part_number: null, // No single part number for header-level view
-            quantity: null, // No single quantity for header-level view
-            project_code: r.project_code ?? null,
-          })));
+          const mapped = ((data as unknown) as Array<{ issue_id: number; issue_date: string; project_code: string | null; projects?: { project_name: string } | { project_name: string }[] | null }>) || [];
+          setRecentIssues(mapped.map(r => {
+            // Handle projects as either single object or array
+            const project = Array.isArray(r.projects) ? r.projects[0] : r.projects;
+            return {
+              issue_id: r.issue_id,
+              issue_date: r.issue_date,
+              part_number: null, // No single part number for header-level view
+              quantity: null, // No single quantity for header-level view
+              project_code: r.project_code ?? null,
+              project_name: project?.project_name || null,
+            };
+          }));
         }
       } catch (e: unknown) {
         if (!isCancelled) setRecentIssuesError(e instanceof Error ? e.message : "Failed to load recent issues");
@@ -483,7 +492,7 @@ export default function DashboardPage() {
                   <div key={is.issue_id} className="flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2">
                       <span className="font-medium">#{is.issue_id}</span>
-                      <span className="text-muted-foreground">Project: {is.project_code || "—"}</span>
+                      <span className="text-muted-foreground">Project: {is.project_name || is.project_code || "—"}</span>
                     </div>
                     <div className="flex items-center gap-3 text-muted-foreground">
                       <span>{new Date(is.issue_date).toLocaleDateString()}</span>

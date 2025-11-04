@@ -56,6 +56,8 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
     item_location: string | null;
   }>>([]);
   const [searching, setSearching] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -63,6 +65,8 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       setSearchQuery("");
       setSearchResults([]);
       setSearching(false);
+      setProjectSearch("");
+      setProjectDropdownOpen(false);
       return;
     }
     // initialize a single empty line
@@ -163,6 +167,32 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       setLoadingItemGroups(false);
     }
   };
+
+  const filteredProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(p =>
+      String(p.project_code).toLowerCase().includes(q) ||
+      (p.project_name || "").toLowerCase().includes(q)
+    );
+  }, [projects, projectSearch]);
+
+  const selectedProject = projects.find(p => String(p.project_code) === projectCode);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (!target.closest('.project-dropdown-container')) {
+        setProjectDropdownOpen(false);
+      }
+    };
+    if (projectDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [projectDropdownOpen]);
 
   const canSubmit = useMemo(() => {
     if (busy) return false;
@@ -265,22 +295,51 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                 <Label htmlFor="poType">PO Type</Label>
                 <Input id="poType" value={poType} onChange={(e) => setPoType(e.target.value)} placeholder="e.g., PURCHASE" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 relative project-dropdown-container">
                 <Label htmlFor="projectCode">Project</Label>
-                <select
-                  id="projectCode"
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                  value={projectCode}
-                  onChange={(e) => setProjectCode(e.target.value)}
-                  disabled={loadingProjects}
-                >
-                  <option value="">Select a project (optional)</option>
-                  {projects.map((project) => (
-                    <option key={project.project_code} value={project.project_code}>
-                      {project.project_name} ({project.project_code})
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <Input
+                    id="projectCode"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    placeholder="Search or select a project (optional)"
+                    value={projectDropdownOpen ? projectSearch : (selectedProject ? `${selectedProject.project_name} (${selectedProject.project_code})` : "")}
+                    onChange={(e) => {
+                      setProjectSearch(e.target.value);
+                      setProjectDropdownOpen(true);
+                      if (!e.target.value) {
+                        setProjectCode("");
+                      }
+                    }}
+                    onFocus={() => {
+                      setProjectDropdownOpen(true);
+                      setProjectSearch("");
+                    }}
+                    disabled={loadingProjects}
+                  />
+                  {projectDropdownOpen && filteredProjects.length > 0 && (
+                    <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg max-h-60 overflow-y-auto">
+                      {filteredProjects.map(p => (
+                        <div
+                          key={p.project_code}
+                          className="px-4 py-2 hover:bg-accent cursor-pointer border-b last:border-b-0 text-sm"
+                          onClick={() => {
+                            setProjectCode(String(p.project_code));
+                            setProjectSearch("");
+                            setProjectDropdownOpen(false);
+                          }}
+                        >
+                          <div className="font-medium">{p.project_name || p.project_code}</div>
+                          <div className="text-xs text-muted-foreground">Code: {p.project_code}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {projectDropdownOpen && filteredProjects.length === 0 && projectSearch && (
+                    <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg p-4 text-sm text-muted-foreground text-center">
+                      No projects found
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="vendorId">Vendor</Label>
