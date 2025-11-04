@@ -16,6 +16,7 @@ export default function IssuesPage() {
     issue_id: number;
     issue_date: string;
     project_code: string | null;
+    project_name: string | null;
     ogp_number: string | null;
     dc_number: string | null;
     notes: string | null;
@@ -34,7 +35,7 @@ export default function IssuesPage() {
         setError(null);
         const supabase = await createClient();
         
-        // Query only issues_headers for the main table
+        // Query issues_headers with project names
         const { data, error } = await supabase
           .from("issues_headers")
           .select(`
@@ -43,7 +44,10 @@ export default function IssuesPage() {
             project_code,
             ogp_number,
             dc_number,
-            notes
+            notes,
+            projects:projects (
+              project_name
+            )
           `)
           .order("issue_date", { ascending: false });
         
@@ -54,21 +58,27 @@ export default function IssuesPage() {
         console.log("IssuesHeaders data:", data);
         
         if (!cancelled) {
-          const mapped = (data as Array<{
+          const mapped = ((data as unknown) as Array<{
             issue_id: number;
             issue_date: string;
             project_code: string | null;
             ogp_number: string | null;
             dc_number: string | null;
             notes: string | null;
-          }> || []).map((r) => ({
-            issue_id: r.issue_id,
-            issue_date: r.issue_date,
-            project_code: r.project_code,
-            ogp_number: r.ogp_number,
-            dc_number: r.dc_number,
-            notes: r.notes,
-          }));
+            projects?: { project_name: string } | { project_name: string }[] | null;
+          }> || []).map((r) => {
+            // Handle projects as either single object or array
+            const project = Array.isArray(r.projects) ? r.projects[0] : r.projects;
+            return {
+              issue_id: r.issue_id,
+              issue_date: r.issue_date,
+              project_code: r.project_code,
+              project_name: project?.project_name || null,
+              ogp_number: r.ogp_number,
+              dc_number: r.dc_number,
+              notes: r.notes,
+            };
+          });
           console.log("Issues mapped data:", mapped);
           setRows(mapped);
         }
@@ -153,7 +163,7 @@ export default function IssuesPage() {
                             setDetailOpen(true);
                           }}
                         >
-                          {r.project_code || ""}
+                          {r.project_name || r.project_code || ""}
                         </TableCell>
                         <TableCell 
                           className="cursor-pointer hover:bg-muted/50"

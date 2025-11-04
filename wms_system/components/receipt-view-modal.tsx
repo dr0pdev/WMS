@@ -183,9 +183,9 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
                     <div className="whitespace-pre-wrap">{header.notes}</div>
                   </div>
                 )}
-                <div className="rounded-md border">
+                <div className="rounded-md border max-h-[400px] overflow-y-auto">
                   <Table>
-                    <TableHeader>
+                    <TableHeader className="sticky top-0 bg-background z-10">
                       <TableRow>
                         <TableHead>Part Number</TableHead>
                         <TableHead>Description</TableHead>
@@ -215,7 +215,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={3} className="h-24 text-center text-sm text-muted-foreground">
+                          <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
                             No items on this receipt.
                           </TableCell>
                         </TableRow>

@@ -28,6 +28,7 @@ type IssueHeader = {
   issue_id: number;
   issue_date: string;
   project_code: string | null;
+  project_name: string | null;
   ogp_number: string | null;
   dc_number: string | null;
   notes: string | null;
@@ -54,7 +55,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
         setError(null);
         const supabase = await createClient();
 
-        // Fetch issue header
+        // Fetch issue header with project name
         const { data: headerData, error: headerError } = await supabase
           .from("issues_headers")
           .select(`
@@ -63,7 +64,10 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             project_code,
             ogp_number,
             dc_number,
-            notes
+            notes,
+            projects:projects (
+              project_name
+            )
           `)
           .eq("issue_id", issueId)
           .single();
@@ -108,7 +112,26 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
         }
 
         if (!cancelled) {
-          setHeader(headerData);
+          const hdr = (headerData as unknown) as {
+            issue_id: number;
+            issue_date: string;
+            project_code: string | null;
+            ogp_number: string | null;
+            dc_number: string | null;
+            notes: string | null;
+            projects?: { project_name: string } | { project_name: string }[] | null;
+          };
+          // Handle projects as either single object or array
+          const project = Array.isArray(hdr.projects) ? hdr.projects[0] : hdr.projects;
+          setHeader({
+            issue_id: hdr.issue_id,
+            issue_date: hdr.issue_date,
+            project_code: hdr.project_code,
+            project_name: project?.project_name || null,
+            ogp_number: hdr.ogp_number,
+            dc_number: hdr.dc_number,
+            notes: hdr.notes,
+          });
           
           // Group serials by issue_line_id
           const serialsByLineId: Record<number, Array<{ serial_id: number; serial_number: string }>> = {};
@@ -169,8 +192,8 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
                     <div className="text-sm">{new Date(header.issue_date).toLocaleDateString()}</div>
                   </div>
                   <div>
-                    <div className="text-sm font-medium text-muted-foreground">Project Code</div>
-                    <div className="text-sm">{header.project_code || "—"}</div>
+                    <div className="text-sm font-medium text-muted-foreground">Project</div>
+                    <div className="text-sm">{header.project_name || header.project_code || "—"}</div>
                   </div>
                   <div>
                     <div className="text-sm font-medium text-muted-foreground">OGP Number</div>
@@ -192,9 +215,9 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
                 {/* Issue Lines Table */}
                 <div>
                   <h3 className="text-lg font-semibold mb-3">Items Issued</h3>
-                  <div className="rounded-md border">
+                  <div className="rounded-md border max-h-[400px] overflow-y-auto">
                     <Table>
-                      <TableHeader>
+                      <TableHeader className="sticky top-0 bg-background z-10">
                         <TableRow>
                           <TableHead>Part Number</TableHead>
                           <TableHead>Description</TableHead>
