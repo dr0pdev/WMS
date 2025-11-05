@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Plus, ArrowUpDown, Printer } from "lucide-react";
+import { Plus, ArrowUpDown, Printer, Search, RotateCcw } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { AddReceiptModal } from "@/components/add-receipt-modal";
 import { printReceipt } from "@/components/receipt-print-modal";
+import { toast } from "sonner";
 
 type ReceiptHeaderRow = {
   receipt_id: number;
@@ -17,9 +19,11 @@ type ReceiptHeaderRow = {
   po_number: string | null;
   po_type: string | null;
   project_code: string | null;
+  project_name: string | null;
   vendor_name: string | null;
   igp_number: string | null;
   notes: string | null;
+  reversed: boolean | null;
 };
 
 export default function ReceiptsPage() {
@@ -31,9 +35,92 @@ export default function ReceiptsPage() {
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [searchIgp, setSearchIgp] = useState("");
+  const [searchProjectName, setSearchProjectName] = useState("");
+  const [searchPoNumber, setSearchPoNumber] = useState("");
 
   const handlePrint = (receiptId: number) => {
     printReceipt(receiptId);
+  };
+
+  const handleReverseReceipt = async (receiptId: number) => {
+    if (!confirm("Are you sure you want to reverse this receipt? This will decrement item quantities and cannot be undone.")) {
+      return;
+    }
+
+    try {
+      const supabase = await createClient();
+      
+      // Check if already reversed
+      const { data: receipt, error: receiptError } = await supabase
+        .from("receipt_headers")
+        .select("reversed")
+        .eq("receipt_id", receiptId)
+        .single();
+      
+      if (receiptError) throw receiptError;
+      if (receipt.reversed) {
+        toast.error("This receipt has already been reversed");
+        return;
+      }
+
+      // Get all receipt lines
+      const { data: lines, error: linesError } = await supabase
+        .from("receipt_lines")
+        .select("item_id, quantity")
+        .eq("receipt_id", receiptId);
+      
+      if (linesError) throw linesError;
+      if (!lines || lines.length === 0) {
+        toast.error("No items found in this receipt");
+        return;
+      }
+
+      // Decrement quantities for each line
+      for (const line of lines) {
+        const { data: item, error: itemError } = await supabase
+          .from("items")
+          .select("quantity")
+          .eq("id", line.item_id)
+          .single();
+        
+        if (itemError) throw itemError;
+        
+        const newQty = Math.max(0, (item.quantity ?? 0) - (line.quantity ?? 0));
+        
+        const { error: updateError } = await supabase
+          .from("items")
+          .update({ quantity: newQty })
+          .eq("id", line.item_id);
+        
+        if (updateError) throw updateError;
+      }
+
+      // Delete item_serials associated with this receipt
+      const { error: serialsError } = await supabase
+        .from("item_serials")
+        .delete()
+        .eq("receipt_id", receiptId);
+      
+      if (serialsError) throw serialsError;
+
+      // Mark receipt as reversed
+      const { error: reverseError } = await supabase
+        .from("receipt_headers")
+        .update({ reversed: true })
+        .eq("receipt_id", receiptId);
+      
+      if (reverseError) throw reverseError;
+
+      toast.success("Receipt reversed successfully");
+      
+      // Refresh the list
+      setSortAsc((v) => !v);
+      setTimeout(() => setSortAsc((v) => !v), 0);
+    } catch (error) {
+      console.error("Error reversing receipt:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to reverse receipt");
+    }
   };
 
   useEffect(() => {
@@ -53,8 +140,12 @@ export default function ReceiptsPage() {
             project_code,
             igp_number,
             notes,
+            reversed,
             vendors:vendors (
               vendor_name
+            ),
+            projects:projects (
+              project_name
             )
           `);
 
@@ -76,18 +167,26 @@ export default function ReceiptsPage() {
             project_code: string | null;
             igp_number: string | null;
             notes: string | null;
+            reversed: boolean | null;
             vendors?: { vendor_name: string };
+            projects?: { project_name: string } | { project_name: string }[] | null;
           }> | null) ?? [];
-          const mapped: ReceiptHeaderRow[] = rows.map((r) => ({
-            receipt_id: r.receipt_id,
-            created_at: r.created_at,
-            po_number: r.po_number ?? null,
-            po_type: r.po_type ?? null,
-            project_code: r.project_code ?? null,
-            vendor_name: r.vendors?.vendor_name ?? null,
-            igp_number: r.igp_number ?? null,
-            notes: r.notes ?? null,
-          }));
+          const mapped: ReceiptHeaderRow[] = rows.map((r) => {
+            // Handle projects as either single object or array
+            const project = Array.isArray(r.projects) ? r.projects[0] : r.projects;
+            return {
+              receipt_id: r.receipt_id,
+              created_at: r.created_at,
+              po_number: r.po_number ?? null,
+              po_type: r.po_type ?? null,
+              project_code: r.project_code ?? null,
+              project_name: project?.project_name ?? null,
+              vendor_name: r.vendors?.vendor_name ?? null,
+              igp_number: r.igp_number ?? null,
+              notes: r.notes ?? null,
+              reversed: r.reversed ?? false,
+            };
+          });
           setReceipts(mapped);
         }
       } catch (e: unknown) {
@@ -98,6 +197,23 @@ export default function ReceiptsPage() {
     })();
     return () => { cancelled = true; };
   }, [sortField, sortAsc]);
+
+  // Filter receipts based on search criteria
+  const filteredReceipts = useMemo(() => {
+    return receipts.filter((receipt) => {
+      const igpMatch = !searchIgp.trim() || 
+        (receipt.igp_number && receipt.igp_number.toLowerCase().includes(searchIgp.toLowerCase()));
+      
+      const projectMatch = !searchProjectName.trim() || 
+        (receipt.project_name && receipt.project_name.toLowerCase().includes(searchProjectName.toLowerCase())) ||
+        (receipt.project_code && String(receipt.project_code).toLowerCase().includes(searchProjectName.toLowerCase()));
+      
+      const poMatch = !searchPoNumber.trim() || 
+        (receipt.po_number && receipt.po_number.toLowerCase().includes(searchPoNumber.toLowerCase()));
+      
+      return igpMatch && projectMatch && poMatch;
+    });
+  }, [receipts, searchIgp, searchProjectName, searchPoNumber]);
 
   return (
     <div className="space-y-6">
@@ -128,6 +244,51 @@ export default function ReceiptsPage() {
             </TabsList>
 
             <TabsContent value="view" className="mt-6">
+              {/* Search Filters */}
+              <div className="flex flex-wrap items-center gap-3 mb-4 p-4 bg-muted/50 rounded-lg">
+                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                  <Search className="h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by IGP Number..."
+                    value={searchIgp}
+                    onChange={(e) => setSearchIgp(e.target.value)}
+                    className="max-w-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                  <Search className="h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by Project Name..."
+                    value={searchProjectName}
+                    onChange={(e) => setSearchProjectName(e.target.value)}
+                    className="max-w-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                  <Search className="h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by PO Number..."
+                    value={searchPoNumber}
+                    onChange={(e) => setSearchPoNumber(e.target.value)}
+                    className="max-w-xs"
+                  />
+                </div>
+                {(searchIgp || searchProjectName || searchPoNumber) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchIgp("");
+                      setSearchProjectName("");
+                      setSearchPoNumber("");
+                    }}
+                  >
+                    Clear Filters
+                  </Button>
+                )}
+              </div>
+
+              {/* Sort Controls */}
               <div className="flex items-center justify-end gap-2 mb-3">
                 <select
                   className="h-8 rounded border border-input bg-background px-2 text-sm"
@@ -166,38 +327,65 @@ export default function ReceiptsPage() {
                         <TableHead>Vendor</TableHead>
                         <TableHead>IGP Number</TableHead>
                         <TableHead>Notes</TableHead>
-                        <TableHead className="w-[50px]"></TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="w-[100px]">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {receipts.length ? (
-                        receipts.map((r) => (
+                      {filteredReceipts.length ? (
+                        filteredReceipts.map((r) => (
                           <TableRow key={r.receipt_id} className="cursor-pointer" onClick={() => { setViewId(r.receipt_id); setViewOpen(true); }}>
                             <TableCell className="font-medium">{r.receipt_id}</TableCell>
                             <TableCell>{new Date(r.created_at).toLocaleString()}</TableCell>
                             <TableCell>{r.po_number}</TableCell>
                             <TableCell>{r.po_type || ""}</TableCell>
-                            <TableCell>{r.project_code || ""}</TableCell>
+                            <TableCell>{r.project_name || r.project_code || ""}</TableCell>
                             <TableCell>{r.vendor_name || ""}</TableCell>
                             <TableCell>{r.igp_number || ""}</TableCell>
                             <TableCell className="max-w-[240px] truncate" title={r.notes || ""}>{r.notes || ""}</TableCell>
+                            <TableCell>
+                              {r.reversed ? (
+                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-red-100 text-red-800">
+                                  Reversed
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
+                                  Confirmed
+                                </span>
+                              )}
+                            </TableCell>
                             <TableCell onClick={(e) => e.stopPropagation()}>
-                              <Button 
-                                variant="outline" 
-                                size="icon" 
-                                className="h-8 w-8" 
-                                title="Print"
-                                onClick={() => handlePrint(r.receipt_id)}
-                              >
-                                <Printer className="h-4 w-4" />
-                              </Button>
+                              <div className="flex items-center gap-1">
+                                <Button 
+                                  variant="outline" 
+                                  size="icon" 
+                                  className="h-8 w-8" 
+                                  title="Print"
+                                  onClick={() => handlePrint(r.receipt_id)}
+                                >
+                                  <Printer className="h-4 w-4" />
+                                </Button>
+                                {!r.reversed && (
+                                  <Button 
+                                    variant="outline" 
+                                    size="icon" 
+                                    className="h-8 w-8" 
+                                    title="Reverse Receipt"
+                                    onClick={() => handleReverseReceipt(r.receipt_id)}
+                                  >
+                                    <RotateCcw className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </div>
                             </TableCell>
                           </TableRow>
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
-                            No receipts found.
+                          <TableCell colSpan={10} className="h-24 text-center text-sm text-muted-foreground">
+                            {receipts.length === 0 
+                              ? "No receipts found." 
+                              : "No receipts match your search criteria."}
                           </TableCell>
                         </TableRow>
                       )}

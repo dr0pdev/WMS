@@ -485,46 +485,48 @@ export default function ProjectsPage() {
             </TabsList>
 
             <TabsContent value="view" className="mt-6">
-              <div className="rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Project Code</TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Default</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {projects.map((p) => (
-                      <TableRow key={p.project_code}>
-                        <TableCell className="font-medium">{p.project_code}</TableCell>
-                        <TableCell>{p.project_name}</TableCell>
-                        <TableCell>
-                          <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
-                            {p.project_status}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          {p.is_default ? (
-                            <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
-                              Default
-                            </span>
-                          ) : (
-                            <span className="text-sm text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {!projects.length && (
+              <div className="rounded-md border overflow-hidden">
+                <div className="max-h-[600px] overflow-y-auto">
+                  <Table>
+                    <TableHeader className="sticky top-0 bg-background z-10">
                       <TableRow>
-                        <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
-                          No projects found.
-                        </TableCell>
+                        <TableHead>Project Code</TableHead>
+                        <TableHead>Name</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Default</TableHead>
                       </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {projects.map((p) => (
+                        <TableRow key={p.project_code}>
+                          <TableCell className="font-medium">{p.project_code}</TableCell>
+                          <TableCell>{p.project_name}</TableCell>
+                          <TableCell>
+                            <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
+                              {p.project_status}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            {p.is_default ? (
+                              <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                                Default
+                              </span>
+                            ) : (
+                              <span className="text-sm text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {!projects.length && (
+                        <TableRow>
+                          <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
+                            No projects found.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
               </div>
             </TabsContent>
 
@@ -554,74 +556,76 @@ export default function ProjectsPage() {
                 </div>
               </div>
 
-              <div className="rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Project Code</TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Default</TableHead>
-                      <TableHead className="w-[240px]">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {projects.map((p) => (
-                      <TableRow key={p.project_code}>
-                        <TableCell className="font-medium">{p.project_code}</TableCell>
-                        <TableCell>{p.project_name}</TableCell>
-                        <TableCell>
-                          <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
-                            {p.project_status}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          {p.is_default ? (
-                            <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
-                              Default
-                            </span>
-                          ) : (
-                            <span className="text-sm text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleOpenEditProject(p)}
-                              title="Edit project name"
-                            >
-                              <Pencil className="mr-2 h-4 w-4" />
-                              Edit Name
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleToggleProjectStatus(p)}
-                            >
-                              {p.project_status === "ACTIVE" ? "Set INACTIVE" : "Set ACTIVE"}
-                            </Button>
-                            <Button
-                              variant={p.is_default ? "default" : "outline"}
-                              size="sm"
-                              onClick={() => handleToggleDefaultProject(p)}
-                            >
-                              {p.is_default ? "Unset Default" : "Set Default"}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {!projects.length && (
+              <div className="rounded-md border overflow-hidden">
+                <div className="max-h-[600px] overflow-y-auto">
+                  <Table>
+                    <TableHeader className="sticky top-0 bg-background z-10">
                       <TableRow>
-                        <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
-                          No projects found.
-                        </TableCell>
+                        <TableHead>Project Code</TableHead>
+                        <TableHead>Name</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Default</TableHead>
+                        <TableHead className="w-[240px]">Actions</TableHead>
                       </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {projects.map((p) => (
+                        <TableRow key={p.project_code}>
+                          <TableCell className="font-medium">{p.project_code}</TableCell>
+                          <TableCell>{p.project_name}</TableCell>
+                          <TableCell>
+                            <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
+                              {p.project_status}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            {p.is_default ? (
+                              <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                                Default
+                              </span>
+                            ) : (
+                              <span className="text-sm text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleOpenEditProject(p)}
+                                title="Edit project name"
+                              >
+                                <Pencil className="mr-2 h-4 w-4" />
+                                Edit Name
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleToggleProjectStatus(p)}
+                              >
+                                {p.project_status === "ACTIVE" ? "Set INACTIVE" : "Set ACTIVE"}
+                              </Button>
+                              <Button
+                                variant={p.is_default ? "default" : "outline"}
+                                size="sm"
+                                onClick={() => handleToggleDefaultProject(p)}
+                              >
+                                {p.is_default ? "Unset Default" : "Set Default"}
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {!projects.length && (
+                        <TableRow>
+                          <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                            No projects found.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
               </div>
             </TabsContent>
           </Tabs>

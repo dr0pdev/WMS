@@ -61,31 +61,42 @@ export async function printReceipt(receiptId: number) {
 
     if (headerError) throw headerError;
 
-    // Fetch receipt lines with item details
+    // Fetch receipt lines
     const { data: linesData, error: linesError } = await supabase
       .from("receipt_lines")
-      .select(`
-        receipt_line_id,
-        item_id,
-        quantity,
-        items!item_id (
-          part_number,
-          description,
-          uom
-        )
-      `)
-      .eq("receipt_id", receiptId);
+      .select("receipt_line_id, item_id, quantity")
+      .eq("receipt_id", receiptId)
+      .order("receipt_line_id", { ascending: true });
 
     if (linesError) throw linesError;
+    
+    if (!linesData || linesData.length === 0) {
+      console.warn('No receipt lines found for receipt:', receiptId);
+    }
+
+    // Fetch item details separately (more reliable than joins)
+    const itemIds = Array.from(new Set((linesData || []).map(line => line.item_id).filter((id): id is number => id !== null)));
+    let itemIdToData: Record<number, { part_number: string; description: string | null; uom: string | null }> = {};
+    
+    if (itemIds.length > 0) {
+      const { data: itemsData, error: itemsError } = await supabase
+        .from("items")
+        .select("id, part_number, description, uom")
+        .in("id", itemIds);
+      
+      if (itemsError) throw itemsError;
+      
+      itemIdToData = Object.fromEntries(
+        ((itemsData as Array<{ id: number; part_number: string; description: string | null; uom: string | null }>) || [])
+          .map(it => [it.id, { part_number: it.part_number, description: it.description, uom: it.uom }])
+      );
+    }
 
     // Fetch serials for each line
-    const serialsPromises = linesData.map(async (line) => {
+    const serialsPromises = (linesData || []).map(async (line) => {
       const { data: serialsData } = await supabase
         .from("item_serials")
-        .select(`
-          serial_id,
-          serial_number
-        `)
+        .select("serial_id, serial_number")
         .eq("item_id", line.item_id)
         .eq("receipt_id", receiptId);
 
@@ -99,15 +110,19 @@ export async function printReceipt(receiptId: number) {
 
     const printContent: ReceiptPrintData = {
       header: headerData as unknown as ReceiptPrintData['header'],
-      lines: linesWithSerials.map(line => ({
-        receipt_line_id: line.receipt_line_id,
-        item_id: line.item_id,
-        part_number: line.items?.[0]?.part_number || "",
-        quantity: line.quantity,
-        description: line.items?.[0]?.description || null,
-        uom: line.items?.[0]?.uom || null,
-        serials: line.serials
-      }))
+      lines: linesWithSerials.map(line => {
+        const itemData = line.item_id ? itemIdToData[line.item_id] : null;
+        
+        return {
+          receipt_line_id: line.receipt_line_id,
+          item_id: line.item_id,
+          part_number: itemData?.part_number || "",
+          quantity: line.quantity,
+          description: itemData?.description || null,
+          uom: itemData?.uom || null,
+          serials: line.serials || []
+        };
+      })
     };
 
     // Create print window
@@ -315,21 +330,24 @@ export async function printReceipt(receiptId: number) {
               </tr>
             </thead>
             <tbody>
-              ${printContent.lines.map((line, index) => `
-                <tr>
-                  <td class="s-no">${index + 1}</td>
-                  <td class="noun">${line.description || line.part_number}</td>
-                  <td class="part-no">${line.part_number}</td>
-                  <td class="serial-no serial-list">
-                    ${line.serials.length > 0 
-                      ? line.serials.map(s => s.serial_number).join('<br>')
-                      : ''
-                    }
-                  </td>
-                  <td class="uom">${line.uom || 'Nos'}</td>
-                  <td class="qty">${line.quantity}</td>
-                </tr>
-              `).join('')}
+              ${printContent.lines.length > 0 
+                ? printContent.lines.map((line, index) => `
+                  <tr>
+                    <td class="s-no">${index + 1}</td>
+                    <td class="noun">${line.description || line.part_number || '—'}</td>
+                    <td class="part-no">${line.part_number || '—'}</td>
+                    <td class="serial-no serial-list">
+                      ${line.serials && line.serials.length > 0 
+                        ? line.serials.map(s => s.serial_number).join('<br>')
+                        : '—'
+                      }
+                    </td>
+                    <td class="uom">${line.uom || 'Nos'}</td>
+                    <td class="qty">${line.quantity || 0}</td>
+                  </tr>
+                `).join('')
+                : `<tr><td colspan="6" style="text-align: center; padding: 20px;">No items found on this receipt.</td></tr>`
+              }
             </tbody>
           </table>
           
