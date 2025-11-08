@@ -302,28 +302,64 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                 <div className="relative">
                   <Input
                     id="projectCode"
-                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 pr-8 text-sm"
                     placeholder="Search or select a project (optional)"
                     value={projectDropdownOpen ? projectSearch : (selectedProject ? `${selectedProject.project_name} (${selectedProject.project_code})` : "")}
                     onChange={(e) => {
-                      setProjectSearch(e.target.value);
-                      setProjectDropdownOpen(true);
-                      if (!e.target.value) {
+                      const value = e.target.value;
+                      setProjectSearch(value);
+                      if (!value.trim()) {
                         setProjectCode("");
+                        setProjectDropdownOpen(false);
+                      } else {
+                        setProjectDropdownOpen(true);
                       }
                     }}
                     onFocus={() => {
                       setProjectDropdownOpen(true);
                       setProjectSearch("");
                     }}
+                    onBlur={(e) => {
+                      // Delay closing to allow click events on dropdown items
+                      const target = e.currentTarget;
+                      setTimeout(() => {
+                        if (target && !target.contains(document.activeElement)) {
+                          setProjectDropdownOpen(false);
+                        }
+                      }, 200);
+                    }}
                     disabled={loadingProjects}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck="false"
                   />
+                  {projectCode && !projectDropdownOpen && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setProjectCode("");
+                        setProjectSearch("");
+                        setProjectDropdownOpen(false);
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                      tabIndex={-1}
+                    >
+                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
+                  )}
                   {projectDropdownOpen && filteredProjects.length > 0 && (
                     <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg max-h-60 overflow-y-auto">
                       {filteredProjects.map(p => (
                         <div
                           key={p.project_code}
                           className="px-4 py-2 hover:bg-accent cursor-pointer border-b last:border-b-0 text-sm"
+                          onMouseDown={(e) => {
+                            e.preventDefault(); // Prevent input blur before click
+                          }}
                           onClick={() => {
                             setProjectCode(String(p.project_code));
                             setProjectSearch("");

@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ArrowUpDown, ChevronLeft, ChevronRight, Eye, Pencil, Trash2 } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ChevronRight, Eye, Pencil, Trash2, Copy } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { createClient } from "@/lib/supabase/client";
 import { EditItemModal } from "@/components/edit-item-modal";
+import { DuplicateItemModal } from "@/components/duplicate-item-modal";
 import { toast } from "sonner";
 
 type Item = {
@@ -71,6 +72,8 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
   const [serialsPartNumber, setSerialsPartNumber] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editItem, setEditItem] = useState<Item | null>(null);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [duplicateItem, setDuplicateItem] = useState<Item | null>(null);
   const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
 
   const handleDeleteItem = async (item: Item) => {
@@ -511,6 +514,16 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
                       Edit Details
                     </DropdownMenuItem>
                     <DropdownMenuItem 
+                      onClick={() => { 
+                        setDuplicateItem(row.original as Item); 
+                        setDuplicateOpen(true); 
+                      }} 
+                      className="text-green-600 focus:text-green-700"
+                    >
+                      <Copy className="mr-2 h-4 w-4" />
+                      Duplicate to Another Project
+                    </DropdownMenuItem>
+                    <DropdownMenuItem 
                       onClick={() => handleDeleteItem(row.original as Item)} 
                       className="text-red-600 focus:text-red-700"
                       disabled={deleteLoading === row.original.part_number}
@@ -655,6 +668,29 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           item_group_id: editItem.item_group_id ?? null,
           project_code: editItem.project_code ?? null,
           item_location: editItem.item_location ?? null,
+        } : null}
+      />
+
+      {/* Duplicate Item Modal */}
+      <DuplicateItemModal
+        open={duplicateOpen}
+        onClose={() => {
+          setDuplicateOpen(false);
+          setDuplicateItem(null);
+        }}
+        onItemDuplicated={() => {
+          setDuplicateOpen(false);
+          setDuplicateItem(null);
+          onItemUpdated?.();
+        }}
+        item={duplicateItem ? {
+          part_number: duplicateItem.part_number,
+          description: duplicateItem.description,
+          uom: duplicateItem.uom,
+          quantity: duplicateItem.quantity,
+          item_group_id: duplicateItem.item_group_id ?? null,
+          item_location: duplicateItem.item_location ?? null,
+          project_code: duplicateItem.project_code ?? null,
         } : null}
       />
     </div>
