@@ -9,6 +9,7 @@ type IssuePrintData = {
     project_code: string | null;
     ogp_number: string | null;
     dc_number: string | null;
+    so_number: string | null;
     notes: string | null;
     projects?: {
       project_name: string;
@@ -25,6 +26,7 @@ type IssuePrintData = {
       serial_id: number;
       serial_number: string;
     }>;
+    igp_numbers: string[];
   }>;
 };
 
@@ -41,6 +43,7 @@ export async function printIssue(issueId: number) {
         project_code,
         ogp_number,
         dc_number,
+        so_number,
         notes,
         projects!project_code (
           project_name
@@ -100,6 +103,70 @@ export async function printIssue(issueId: number) {
       });
     });
 
+    // Fetch IGP numbers based on item_id and project_code
+    // For each issue line, find receipts that contain this item for this project
+    const issueProjectCode = headerData?.project_code ? Number(headerData.project_code) : null;
+    const itemIds = Array.from(new Set((linesData || []).map((line: { item_id: number }) => line.item_id)));
+    
+    const igpNumbersByLineId: Record<number, Set<string>> = {};
+    
+    if (itemIds.length > 0 && issueProjectCode !== null) {
+      // Fetch receipt lines that contain these items
+      const { data: receiptLines, error: receiptLinesError } = await supabase
+        .from("receipt_lines")
+        .select("receipt_id, item_id")
+        .in("item_id", itemIds);
+      
+      if (receiptLinesError) throw receiptLinesError;
+      
+      // Get unique receipt IDs
+      const receiptIds = Array.from(new Set(
+        ((receiptLines as Array<{ receipt_id: number; item_id: number }>) || [])
+          .map(rl => rl.receipt_id)
+      ));
+      
+      if (receiptIds.length > 0) {
+        // Fetch receipt headers with project_code and igp_number
+        const { data: receipts, error: receiptsError } = await supabase
+          .from("receipt_headers")
+          .select("receipt_id, igp_number, project_code")
+          .in("receipt_id", receiptIds)
+          .eq("project_code", issueProjectCode);
+        
+        if (receiptsError) throw receiptsError;
+        
+        // Create mapping: receipt_id -> igp_number (only for matching project_code)
+        const receiptIdToIgp: Record<number, string> = {};
+        ((receipts as Array<{ receipt_id: number; igp_number: string | null; project_code: number | null }>) || [])
+          .filter(r => r.igp_number && r.project_code === issueProjectCode)
+          .forEach(r => {
+            receiptIdToIgp[r.receipt_id] = r.igp_number!;
+          });
+        
+        // Map item_id to receipt_ids that contain it
+        const itemIdToReceiptIds: Record<number, number[]> = {};
+        ((receiptLines as Array<{ receipt_id: number; item_id: number }>) || []).forEach(rl => {
+          if (!itemIdToReceiptIds[rl.item_id]) {
+            itemIdToReceiptIds[rl.item_id] = [];
+          }
+          itemIdToReceiptIds[rl.item_id].push(rl.receipt_id);
+        });
+        
+        // For each issue line, collect IGP numbers from receipts that contain its item_id
+        ((linesData as unknown) as Array<{ issue_line_id: number; item_id: number }> || []).forEach((line) => {
+          const receiptIdsForItem = itemIdToReceiptIds[line.item_id] || [];
+          receiptIdsForItem.forEach(receiptId => {
+            if (receiptIdToIgp[receiptId]) {
+              if (!igpNumbersByLineId[line.issue_line_id]) {
+                igpNumbersByLineId[line.issue_line_id] = new Set();
+              }
+              igpNumbersByLineId[line.issue_line_id].add(receiptIdToIgp[receiptId]);
+            }
+          });
+        });
+      }
+    }
+
     const lines = ((linesData as unknown) as Array<{ issue_line_id: number; item_id: number; quantity: number; items?: { part_number: string; description: string; uom: string } }> || []).map((line) => ({
       issue_line_id: line.issue_line_id,
       item_id: line.item_id,
@@ -108,6 +175,7 @@ export async function printIssue(issueId: number) {
       description: line.items?.description || null,
       uom: line.items?.uom || null,
       serials: serialsByLineId[line.issue_line_id] || [],
+      igp_numbers: Array.from(igpNumbersByLineId[line.issue_line_id] || []),
     }));
 
     const printContent: IssuePrintData = {
@@ -115,13 +183,34 @@ export async function printIssue(issueId: number) {
       lines: lines,
     };
 
-    // Open print window
+    // Open print tab
     const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(generatePrintHTML(printContent));
-      printWindow.document.close();
-      printWindow.print();
+    if (!printWindow) {
+      alert('Unable to open print tab - popup may be blocked');
+      return;
     }
+
+    const printHTML = generatePrintHTML(printContent);
+    printWindow.document.write(printHTML);
+    printWindow.document.close();
+    
+    // Wait for content to load before printing
+    // Use a flag to prevent multiple print dialogs
+    let printTriggered = false;
+    const triggerPrint = () => {
+      if (printTriggered) return;
+      printTriggered = true;
+      printWindow.focus();
+      printWindow.print();
+      // Tab stays open - user can close it manually
+    };
+    
+    // Try onload first, with fallback timeout
+    printWindow.onload = () => {
+      setTimeout(triggerPrint, 100);
+    };
+    // Fallback timeout in case onload doesn't fire
+    setTimeout(triggerPrint, 500);
   } catch (e: unknown) {
     console.error("Print error:", e);
     alert("Failed to load issue data for printing");
@@ -219,6 +308,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           .noun { width: 200px; }
           .part-no { width: 120px; }
           .serial-no { width: 120px; }
+          .igp-no { width: 120px; }
           .uom { width: 60px; text-align: center; }
           .qty { width: 60px; text-align: center; }
           .signatures {
@@ -301,6 +391,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
               <th class="noun">Description</th>
               <th class="part-no">Part No</th>
               <th class="serial-no">Serial No</th>
+              <th class="igp-no">IGP No</th>
               <th class="uom">UoM</th>
               <th class="qty">Qty</th>
             </tr>
@@ -312,6 +403,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
                 <td class="noun">${line.description || line.part_number}</td>
                 <td class="part-no">${line.part_number}</td>
                 <td class="serial-no">${line.serials.length > 0 ? line.serials.map(serial => serial.serial_number).join(', ') : ''}</td>
+                <td class="igp-no">${line.igp_numbers.length > 0 ? line.igp_numbers.join(', ') : '—'}</td>
                 <td class="uom">${line.uom || 'Nos'}</td>
                 <td class="qty">${line.quantity}</td>
               </tr>

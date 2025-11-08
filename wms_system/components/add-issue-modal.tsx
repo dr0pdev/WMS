@@ -47,6 +47,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   const [, setAvailableSerials] = useState<Record<string, SerialRow[]>>({});
   const [ogpNumber, setOgpNumber] = useState("");
   const [dcNumber, setDcNumber] = useState("");
+  const [soNumber, setSoNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
@@ -66,6 +67,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
     setAvailableSerials({});
     setOgpNumber("");
     setDcNumber("");
+    setSoNumber("");
     setNotes("");
     setError(null);
     setPage(0);
@@ -121,15 +123,18 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
           .from("items")
           .select("part_number, description, uom, quantity, project_code")
           .eq("project_code", Number(projectCode))
+          .gt("quantity", 0)
           .order("part_number", { ascending: true });
         if (error) throw error;
         
-        const itemsData = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null; project_code: number | null }> || []).map((r) => ({
-          part_number: r.part_number,
-          description: r.description ?? null,
-          uom: r.uom ?? null,
-          quantity: r.quantity ?? null,
-        }));
+        const itemsData = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null; project_code: number | null }> || [])
+          .filter(r => (r.quantity ?? 0) > 0)
+          .map((r) => ({
+            part_number: r.part_number,
+            description: r.description ?? null,
+            uom: r.uom ?? null,
+            quantity: r.quantity ?? null,
+          }));
         
         // Check which items have serials
         const partNumbers = itemsData.map(item => item.part_number);
@@ -325,6 +330,16 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                 />
               </div>
 
+              <div className="space-y-1">
+                <Label htmlFor="soNumber">SO Number</Label>
+                <Input
+                  id="soNumber"
+                  placeholder="Enter SO number (optional)"
+                  value={soNumber}
+                  onChange={(e) => setSoNumber(e.target.value)}
+                />
+              </div>
+
               <div className="space-y-1 md:col-span-2">
                 <Label htmlFor="notes">Notes</Label>
                 <Input
@@ -487,6 +502,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                       issue_date: today,
                       ogp_number: ogpNumber.trim() || null,
                       dc_number: dcNumber.trim() || null,
+                      so_number: soNumber.trim() || null,
                       notes: notes.trim() || null,
                     })
                     .select("issue_id")

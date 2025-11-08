@@ -21,6 +21,7 @@ export default function IssuesPage() {
     project_name: string | null;
     ogp_number: string | null;
     dc_number: string | null;
+    so_number: string | null;
     notes: string | null;
     is_reversed: boolean | null;
   }>>([]);
@@ -50,6 +51,7 @@ export default function IssuesPage() {
             project_code,
             ogp_number,
             dc_number,
+            so_number,
             notes,
             is_reversed,
             projects:projects (
@@ -71,6 +73,7 @@ export default function IssuesPage() {
             project_code: string | null;
             ogp_number: string | null;
             dc_number: string | null;
+            so_number: string | null;
             notes: string | null;
             is_reversed: boolean | null;
             projects?: { project_name: string } | { project_name: string }[] | null;
@@ -84,6 +87,7 @@ export default function IssuesPage() {
               project_name: project?.project_name || null,
               ogp_number: r.ogp_number,
               dc_number: r.dc_number,
+              so_number: r.so_number,
               notes: r.notes,
               is_reversed: r.is_reversed ?? false,
             };
@@ -283,6 +287,7 @@ export default function IssuesPage() {
                     <TableHead>Project</TableHead>
                     <TableHead>OGP</TableHead>
                     <TableHead>DC</TableHead>
+                    <TableHead>SO Number</TableHead>
                     <TableHead>Notes</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="w-[100px]">Actions</TableHead>
@@ -337,6 +342,15 @@ export default function IssuesPage() {
                         >
                           {r.dc_number || ""}
                         </TableCell>
+                        <TableCell 
+                          className="cursor-pointer hover:bg-muted/50"
+                          onClick={() => {
+                            setSelectedIssueId(r.issue_id);
+                            setDetailOpen(true);
+                          }}
+                        >
+                          {r.so_number || ""}
+                        </TableCell>
                         <TableCell className="max-w-[200px] truncate" title={r.notes || ""}>
                           {r.notes || ""}
                         </TableCell>
@@ -384,7 +398,7 @@ export default function IssuesPage() {
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
                         {rows.length === 0 
                           ? "No issues found." 
                           : "No issues match your search criteria."}

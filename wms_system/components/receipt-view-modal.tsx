@@ -19,6 +19,7 @@ type Header = {
   po_type: string | null;
   project_code: string | null;
   igp_number: string | null;
+  so_number: string | null;
   notes: string | null;
   vendor_name: string | null;
 };
@@ -49,7 +50,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
         const [{ data: hdr, error: hdrErr }, { data: ln, error: lnErr }] = await Promise.all([
           supabase
             .from("receipt_headers")
-            .select(`receipt_id, created_at, po_number, po_type, project_code, igp_number, notes, vendors:vendors ( vendor_name )`)
+            .select(`receipt_id, created_at, po_number, po_type, project_code, igp_number, so_number, notes, vendors:vendors ( vendor_name )`)
             .eq("receipt_id", receiptId)
             .limit(1)
             .maybeSingle(),
@@ -69,6 +70,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             po_type: string | null;
             project_code: string | null;
             igp_number: string | null;
+            so_number: string | null;
             notes: string | null;
             vendors?: { vendor_name: string };
           } | null;
@@ -79,6 +81,7 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
             po_type: h.po_type ?? null,
             project_code: h.project_code ?? null,
             igp_number: h.igp_number ?? null,
+            so_number: h.so_number ?? null,
             notes: h.notes ?? null,
             vendor_name: h?.vendors?.vendor_name ?? null,
           } : null);
@@ -175,6 +178,10 @@ export function ReceiptViewModal({ open, onClose, receiptId }: ReceiptViewModalP
                   <div>
                     <div className="text-muted-foreground">IGP Number</div>
                     <div>{header.igp_number || "—"}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">SO Number</div>
+                    <div>{header.so_number || "—"}</div>
                   </div>
                 </div>
                 {header.notes && (
