@@ -22,6 +22,7 @@ type ReceiptHeaderRow = {
   project_name: string | null;
   vendor_name: string | null;
   igp_number: string | null;
+  so_number: string | null;
   notes: string | null;
   reversed: boolean | null;
 };
@@ -139,6 +140,7 @@ export default function ReceiptsPage() {
             po_type,
             project_code,
             igp_number,
+            so_number,
             notes,
             reversed,
             vendors:vendors (
@@ -166,6 +168,7 @@ export default function ReceiptsPage() {
             po_type: string | null;
             project_code: string | null;
             igp_number: string | null;
+            so_number: string | null;
             notes: string | null;
             reversed: boolean | null;
             vendors?: { vendor_name: string };
@@ -183,6 +186,7 @@ export default function ReceiptsPage() {
               project_name: project?.project_name ?? null,
               vendor_name: r.vendors?.vendor_name ?? null,
               igp_number: r.igp_number ?? null,
+              so_number: r.so_number ?? null,
               notes: r.notes ?? null,
               reversed: r.reversed ?? false,
             };
@@ -326,6 +330,7 @@ export default function ReceiptsPage() {
                         <TableHead>Project</TableHead>
                         <TableHead>Vendor</TableHead>
                         <TableHead>IGP Number</TableHead>
+                        <TableHead>SO Number</TableHead>
                         <TableHead>Notes</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead className="w-[100px]">Actions</TableHead>
@@ -342,6 +347,7 @@ export default function ReceiptsPage() {
                             <TableCell>{r.project_name || r.project_code || ""}</TableCell>
                             <TableCell>{r.vendor_name || ""}</TableCell>
                             <TableCell>{r.igp_number || ""}</TableCell>
+                            <TableCell>{r.so_number || ""}</TableCell>
                             <TableCell className="max-w-[240px] truncate" title={r.notes || ""}>{r.notes || ""}</TableCell>
                             <TableCell>
                               {r.reversed ? (
@@ -382,7 +388,7 @@ export default function ReceiptsPage() {
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={10} className="h-24 text-center text-sm text-muted-foreground">
+                          <TableCell colSpan={11} className="h-24 text-center text-sm text-muted-foreground">
                             {receipts.length === 0 
                               ? "No receipts found." 
                               : "No receipts match your search criteria."}

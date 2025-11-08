@@ -31,6 +31,7 @@ type IssueHeader = {
   project_name: string | null;
   ogp_number: string | null;
   dc_number: string | null;
+  so_number: string | null;
   notes: string | null;
 };
 
@@ -64,6 +65,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             project_code,
             ogp_number,
             dc_number,
+            so_number,
             notes,
             projects:projects (
               project_name
@@ -118,6 +120,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             project_code: string | null;
             ogp_number: string | null;
             dc_number: string | null;
+            so_number: string | null;
             notes: string | null;
             projects?: { project_name: string } | { project_name: string }[] | null;
           };
@@ -130,6 +133,7 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
             project_name: project?.project_name || null,
             ogp_number: hdr.ogp_number,
             dc_number: hdr.dc_number,
+            so_number: hdr.so_number,
             notes: hdr.notes,
           });
           
@@ -202,6 +206,10 @@ export function IssueDetailModal({ open, onClose, issueId }: IssueDetailModalPro
                   <div>
                     <div className="text-sm font-medium text-muted-foreground">DC Number</div>
                     <div className="text-sm">{header.dc_number || "—"}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm font-medium text-muted-foreground">SO Number</div>
+                    <div className="text-sm">{header.so_number || "—"}</div>
                   </div>
                 </div>
 

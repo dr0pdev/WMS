@@ -11,6 +11,7 @@ type ReceiptPrintData = {
     project_code: string | null;
     vendor_id: string | null;
     igp_number: string | null;
+    so_number: string | null;
     notes: string | null;
     projects?: {
       project_name: string;
@@ -48,6 +49,7 @@ export async function printReceipt(receiptId: number) {
         project_code,
         vendor_id,
         igp_number,
+        so_number,
         notes,
         projects!project_code (
           project_name
@@ -125,10 +127,10 @@ export async function printReceipt(receiptId: number) {
       })
     };
 
-    // Create print window
-    const printWindow = window.open('', '_blank', 'width=800,height=600');
+    // Create print tab
+    const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      throw new Error('Unable to open print window - popup may be blocked');
+      throw new Error('Unable to open print tab - popup may be blocked');
     }
 
     const printHTML = `
@@ -146,36 +148,14 @@ export async function printReceipt(receiptId: number) {
             }
             .header { 
               display: flex; 
-              justify-content: space-between; 
+              justify-content: flex-end; 
               align-items: flex-start; 
               margin-bottom: 30px;
               border-bottom: 2px solid #000;
               padding-bottom: 15px;
             }
-            .company-info {
-              flex: 1;
-            }
-            .company-logo {
-              font-size: 24px;
-              font-weight: bold;
-              margin-bottom: 5px;
-            }
-            .company-name {
-              font-size: 14px;
-              font-weight: bold;
-              margin-bottom: 8px;
-            }
-            .company-address {
-              font-size: 11px;
-              line-height: 1.3;
-              margin-bottom: 5px;
-            }
-            .company-contact {
-              font-size: 11px;
-            }
             .document-title {
               text-align: right;
-              flex: 0 0 200px;
             }
             .document-title h1 {
               font-size: 18px;
@@ -233,28 +213,6 @@ export async function printReceipt(receiptId: number) {
               font-size: 12px;
               line-height: 1.2;
             }
-            .signatures {
-              display: flex;
-              justify-content: space-between;
-              margin-top: 40px;
-              padding-top: 20px;
-            }
-            .signature-box {
-              width: 200px;
-              text-align: center;
-            }
-            .signature-box h4 {
-              margin: 0 0 40px 0;
-              font-size: 12px;
-              font-weight: bold;
-              border-bottom: 1px solid #000;
-              padding-bottom: 5px;
-            }
-            .signature-line {
-              height: 40px;
-              border-bottom: 1px solid #000;
-              margin-bottom: 5px;
-            }
             @media print {
               body { margin: 0; padding: 15px; }
               .no-print { display: none; }
@@ -263,23 +221,10 @@ export async function printReceipt(receiptId: number) {
         </head>
         <body>
           <div class="header">
-            <div class="company-info">
-              <div class="company-logo">CNS</div>
-              <div class="company-name">CNS ENGINEERING</div>
-              <div class="company-address">
-                70-A, XX Commercial Area, Phase III,<br>
-                Defence Housing Authority Lahore- Pakistan.
-              </div>
-              <div class="company-contact">
-                Tel: +92 42 32560257 Fax: +92 42 32560258<br>
-                E-mail: Info@cnse.com.pk Web:
-              </div>
-            </div>
             <div class="document-title">
               <h1>RECEIPT</h1>
               <div class="recipient-info">
-                ${printContent.header.projects?.project_name || 'N/A'}<br>
-                ${printContent.header.project_code || 'N/A'}
+                ${printContent.header.igp_number || 'N/A'}
               </div>
             </div>
           </div>
@@ -308,6 +253,10 @@ export async function printReceipt(receiptId: number) {
             <div>
               <label>IGP Number:</label>
               <span>${printContent.header.igp_number || '—'}</span>
+            </div>
+            <div>
+              <label>SO Number:</label>
+              <span>${printContent.header.so_number || '—'}</span>
             </div>
           </div>
           
@@ -351,17 +300,6 @@ export async function printReceipt(receiptId: number) {
             </tbody>
           </table>
           
-          <div class="signatures">
-            <div class="signature-box">
-              <h4>Approved By</h4>
-              <div class="signature-line"></div>
-            </div>
-            <div class="signature-box">
-              <h4>Received By</h4>
-              <div class="signature-line"></div>
-            </div>
-          </div>
-          
         </body>
       </html>
     `;
@@ -370,16 +308,22 @@ export async function printReceipt(receiptId: number) {
     printWindow.document.close();
     
     // Wait for content to load before printing
-    printWindow.onload = () => {
-      setTimeout(() => {
-        printWindow.focus();
-        printWindow.print();
-        // Don't close immediately, let user see the print preview
-        setTimeout(() => {
-          printWindow.close();
-        }, 2000);
-      }, 100);
+    // Use a flag to prevent multiple print dialogs
+    let printTriggered = false;
+    const triggerPrint = () => {
+      if (printTriggered) return;
+      printTriggered = true;
+      printWindow.focus();
+      printWindow.print();
+      // Tab stays open - user can close it manually
     };
+    
+    // Try onload first, with fallback timeout
+    printWindow.onload = () => {
+      setTimeout(triggerPrint, 100);
+    };
+    // Fallback timeout in case onload doesn't fire
+    setTimeout(triggerPrint, 500);
 
   } catch (error) {
     console.error('Error printing receipt:', error);

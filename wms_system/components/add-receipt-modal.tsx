@@ -35,6 +35,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
   const [projectCode, setProjectCode] = useState("");
   const [vendorId, setVendorId] = useState("");
   const [igpNumber, setIgpNumber] = useState("");
+  const [soNumber, setSoNumber] = useState("");
   const [notes, setNotes] = useState("");
 
   const [lines, setLines] = useState<LineDraft[]>([]);
@@ -78,6 +79,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
     setProjectCode("");
     setVendorId("");
     setIgpNumber("");
+    setSoNumber("");
     setNotes("");
     
     // Load projects, vendors, and item groups when modal opens
@@ -363,6 +365,10 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                 <Label htmlFor="igpNumber">IGP Number</Label>
                 <Input id="igpNumber" value={igpNumber} onChange={(e) => setIgpNumber(e.target.value)} placeholder="optional" />
               </div>
+              <div className="space-y-1">
+                <Label htmlFor="soNumber">SO Number</Label>
+                <Input id="soNumber" value={soNumber} onChange={(e) => setSoNumber(e.target.value)} placeholder="optional" />
+              </div>
               <div className="space-y-1 md:col-span-3">
                 <Label htmlFor="notes">Notes</Label>
                 <Input id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="optional" />
@@ -564,6 +570,7 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
                       project_code: projectCode ? Number(projectCode) : null,
                       vendor_id: vendorId ? Number(vendorId) : null,
                       igp_number: igpNumber || null,
+                      so_number: soNumber || null,
                       notes: notes || null,
                     })
                     .select("receipt_id")
