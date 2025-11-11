@@ -3,17 +3,21 @@
 import { useEffect, useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Printer, Search, RotateCcw } from "lucide-react";
+import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { AddIssueModal } from "@/components/add-issue-modal";
+import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
+import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
 import { printIssue } from "@/components/issue-print-modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 
 export default function IssuesPage() {
   const [addOpen, setAddOpen] = useState(false);
+  const [tempIssueOpen, setTempIssueOpen] = useState(false);
   const [rows, setRows] = useState<Array<{
     issue_id: number;
     issue_date: string;
@@ -30,9 +34,26 @@ export default function IssuesPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
   const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+  const [tempDetailOpen, setTempDetailOpen] = useState(false);
+  const [selectedTempIssueId, setSelectedTempIssueId] = useState<number | null>(null);
   const [searchOgp, setSearchOgp] = useState("");
   const [searchDc, setSearchDc] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
+  
+  // Temporary issues state
+  const [tempIssues, setTempIssues] = useState<Array<{
+    temp_issue_id: number;
+    issue_time: string;
+    issued_to: string | null;
+    expected_return_date: string | null;
+    actual_return_date: string | null;
+    status: string | null;
+    notes: string | null;
+  }>>([]);
+  const [tempIssuesLoading, setTempIssuesLoading] = useState(true);
+  const [tempIssuesError, setTempIssuesError] = useState<string | null>(null);
+  const [searchIssuedTo, setSearchIssuedTo] = useState("");
+  const [searchStatus, setSearchStatus] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +125,42 @@ export default function IssuesPage() {
     return () => { cancelled = true; };
   }, [refreshKey]);
 
+  // Fetch temporary issues
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setTempIssuesLoading(true);
+        setTempIssuesError(null);
+        const supabase = await createClient();
+        
+        const { data, error } = await supabase
+          .from("temp_issues_headers")
+          .select("*")
+          .order("issue_time", { ascending: false });
+        
+        if (error) throw error;
+        
+        if (!cancelled) {
+          setTempIssues((data || []) as Array<{
+            temp_issue_id: number;
+            issue_time: string;
+            issued_to: string | null;
+            expected_return_date: string | null;
+            actual_return_date: string | null;
+            status: string | null;
+            notes: string | null;
+          }>);
+        }
+      } catch (e: unknown) {
+        if (!cancelled) setTempIssuesError(e instanceof Error ? e.message : "Failed to load temporary issues");
+      } finally {
+        if (!cancelled) setTempIssuesLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [refreshKey]);
+
   // Filter issues based on search criteria
   const filteredRows = useMemo(() => {
     return rows.filter((issue) => {
@@ -120,6 +177,19 @@ export default function IssuesPage() {
       return ogpMatch && dcMatch && projectMatch;
     });
   }, [rows, searchOgp, searchDc, searchProjectName]);
+
+  // Filter temporary issues based on search criteria
+  const filteredTempIssues = useMemo(() => {
+    return tempIssues.filter((issue) => {
+      const issuedToMatch = !searchIssuedTo.trim() || 
+        (issue.issued_to && issue.issued_to.toLowerCase().includes(searchIssuedTo.toLowerCase()));
+      
+      const statusMatch = !searchStatus.trim() || 
+        (issue.status && issue.status.toLowerCase().includes(searchStatus.toLowerCase()));
+      
+      return issuedToMatch && statusMatch;
+    });
+  }, [tempIssues, searchIssuedTo, searchStatus]);
 
   const handlePrint = (issueId: number) => {
     printIssue(issueId);
@@ -207,6 +277,98 @@ export default function IssuesPage() {
     }
   };
 
+  const handleReturnTempIssue = async (tempIssueId: number) => {
+    try {
+      const supabase = await createClient();
+      
+      // Check if already returned
+      const { data: tempIssue, error: tempIssueError } = await supabase
+        .from("temp_issues_headers")
+        .select("status")
+        .eq("temp_issue_id", tempIssueId)
+        .single();
+      
+      if (tempIssueError) throw tempIssueError;
+      if (tempIssue.status === "RETURNED") {
+        toast.error("This temporary issue has already been returned");
+        return;
+      }
+
+      // Get all temporary issue lines
+      const { data: lines, error: linesError } = await supabase
+        .from("temp_issues_lines")
+        .select("temp_issue_line_id, part_number, project_code, quantity, returned_quantity")
+        .eq("temp_issue_id", tempIssueId);
+      
+      if (linesError) throw linesError;
+      if (!lines || lines.length === 0) {
+        toast.error("No items found in this temporary issue");
+        return;
+      }
+
+      // Increment quantities for each line
+      for (const line of lines) {
+        // Calculate how much needs to be returned (quantity - already returned)
+        const alreadyReturned = line.returned_quantity ?? 0;
+        const toReturn = (line.quantity ?? 0) - alreadyReturned;
+        
+        if (toReturn <= 0) continue; // Already fully returned
+        
+        // Find the item by part_number and project_code
+        const { data: item, error: itemError } = await supabase
+          .from("items")
+          .select("id, quantity")
+          .eq("part_number", line.part_number)
+          .eq("project_code", line.project_code)
+          .maybeSingle();
+        
+        if (itemError) throw itemError;
+        if (!item) {
+          console.warn(`Item not found for part_number: ${line.part_number}, project_code: ${line.project_code}`);
+          continue;
+        }
+        
+        // Increment the quantity
+        const newQty = (item.quantity ?? 0) + toReturn;
+        
+        const { error: updateError } = await supabase
+          .from("items")
+          .update({ quantity: newQty })
+          .eq("id", item.id);
+        
+        if (updateError) throw updateError;
+        
+        // Update returned_quantity to match quantity (fully returned)
+        const { error: lineUpdateError } = await supabase
+          .from("temp_issues_lines")
+          .update({ returned_quantity: line.quantity })
+          .eq("temp_issue_line_id", line.temp_issue_line_id);
+        
+        if (lineUpdateError) throw lineUpdateError;
+      }
+
+      // Mark temporary issue as returned and set actual return date
+      const returnDate = new Date().toISOString();
+      const { error: returnError } = await supabase
+        .from("temp_issues_headers")
+        .update({ 
+          status: "RETURNED",
+          actual_return_date: returnDate
+        })
+        .eq("temp_issue_id", tempIssueId);
+      
+      if (returnError) throw returnError;
+
+      toast.success("Temporary issue marked as returned successfully");
+      
+      // Refresh the list
+      setRefreshKey(prev => prev + 1);
+    } catch (error) {
+      console.error("Error returning temporary issue:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to return temporary issue");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -221,6 +383,10 @@ export default function IssuesPage() {
           <Plus className="mr-2 h-4 w-4" />
           New Issue
         </Button>
+        <Button variant="outline" onClick={() => setTempIssueOpen(true)}>
+          <Clock className="mr-2 h-4 w-4" />
+          Temporary Issue
+        </Button>
       </div>
 
       <Card>
@@ -228,192 +394,350 @@ export default function IssuesPage() {
           <CardTitle>Issue Management</CardTitle>
         </CardHeader>
         <CardContent>
-          {error ? (
-            <div className="rounded-md border p-4 text-sm text-red-600 border-red-200 bg-red-50">{error}</div>
-          ) : loading ? (
-            <div className="py-8 text-sm text-muted-foreground text-center">Loading issues...</div>
-          ) : (
-            <>
-              {/* Search Filters */}
-              <div className="flex flex-wrap items-center gap-3 mb-4 p-4 bg-muted/50 rounded-lg">
-                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                  <Search className="h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Search by OGP Number..."
-                    value={searchOgp}
-                    onChange={(e) => setSearchOgp(e.target.value)}
-                    className="max-w-xs"
-                  />
-                </div>
-                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                  <Search className="h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Search by DC Number..."
-                    value={searchDc}
-                    onChange={(e) => setSearchDc(e.target.value)}
-                    className="max-w-xs"
-                  />
-                </div>
-                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                  <Search className="h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Search by Project Name..."
-                    value={searchProjectName}
-                    onChange={(e) => setSearchProjectName(e.target.value)}
-                    className="max-w-xs"
-                  />
-                </div>
-                {(searchOgp || searchDc || searchProjectName) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSearchOgp("");
-                      setSearchDc("");
-                      setSearchProjectName("");
-                    }}
-                  >
-                    Clear Filters
-                  </Button>
-                )}
-              </div>
+          <Tabs defaultValue="regular" className="w-full">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="regular">Regular Issues</TabsTrigger>
+              <TabsTrigger value="temporary">Temporary Issues</TabsTrigger>
+            </TabsList>
 
-              <div className="rounded-md border">
-                <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Issue ID</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Project</TableHead>
-                    <TableHead>OGP</TableHead>
-                    <TableHead>DC</TableHead>
-                    <TableHead>SO Number</TableHead>
-                    <TableHead>Notes</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="w-[100px]">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredRows.length ? (
-                    filteredRows.map((r) => (
-                      <TableRow key={r.issue_id}>
-                        <TableCell 
-                          className="font-medium cursor-pointer hover:bg-muted/50" 
-                          onClick={() => {
-                            setSelectedIssueId(r.issue_id);
-                            setDetailOpen(true);
-                          }}
-                        >
-                          {r.issue_id}
-                        </TableCell>
-                        <TableCell 
-                          className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => {
-                            setSelectedIssueId(r.issue_id);
-                            setDetailOpen(true);
-                          }}
-                        >
-                          {r.issue_date ? new Date(r.issue_date).toLocaleString() : ""}
-                        </TableCell>
-                        <TableCell 
-                          className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => {
-                            setSelectedIssueId(r.issue_id);
-                            setDetailOpen(true);
-                          }}
-                        >
-                          {r.project_name || r.project_code || ""}
-                        </TableCell>
-                        <TableCell 
-                          className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => {
-                            setSelectedIssueId(r.issue_id);
-                            setDetailOpen(true);
-                          }}
-                        >
-                          {r.ogp_number || ""}
-                        </TableCell>
-                        <TableCell 
-                          className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => {
-                            setSelectedIssueId(r.issue_id);
-                            setDetailOpen(true);
-                          }}
-                        >
-                          {r.dc_number || ""}
-                        </TableCell>
-                        <TableCell 
-                          className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => {
-                            setSelectedIssueId(r.issue_id);
-                            setDetailOpen(true);
-                          }}
-                        >
-                          {r.so_number || ""}
-                        </TableCell>
-                        <TableCell className="max-w-[200px] truncate" title={r.notes || ""}>
-                          {r.notes || ""}
-                        </TableCell>
-                        <TableCell>
-                          {r.is_reversed ? (
-                            <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-red-100 text-red-800">
-                              Reversed
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
-                              Confirmed
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePrint(r.issue_id);
-                              }}
-                              className="h-8 w-8 p-0"
-                            >
-                              <Printer className="h-4 w-4" />
-                            </Button>
-                            {!r.is_reversed && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleReverseIssue(r.issue_id);
-                                }}
-                                className="h-8 w-8 p-0"
-                                title="Reverse Issue"
-                              >
-                                <RotateCcw className="h-4 w-4" />
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
+            <TabsContent value="regular" className="mt-6">
+              {error ? (
+                <div className="rounded-md border p-4 text-sm text-red-600 border-red-200 bg-red-50">{error}</div>
+              ) : loading ? (
+                <div className="py-8 text-sm text-muted-foreground text-center">Loading issues...</div>
+              ) : (
+                <>
+                  {/* Search Filters */}
+                  <div className="flex flex-wrap items-center gap-3 mb-4 p-4 bg-muted/50 rounded-lg">
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search by OGP Number..."
+                        value={searchOgp}
+                        onChange={(e) => setSearchOgp(e.target.value)}
+                        className="max-w-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search by DC Number..."
+                        value={searchDc}
+                        onChange={(e) => setSearchDc(e.target.value)}
+                        className="max-w-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search by Project Name..."
+                        value={searchProjectName}
+                        onChange={(e) => setSearchProjectName(e.target.value)}
+                        className="max-w-xs"
+                      />
+                    </div>
+                    {(searchOgp || searchDc || searchProjectName) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSearchOgp("");
+                          setSearchDc("");
+                          setSearchProjectName("");
+                        }}
+                      >
+                        Clear Filters
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="rounded-md border">
+                    <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Issue ID</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Project</TableHead>
+                        <TableHead>OGP</TableHead>
+                        <TableHead>DC</TableHead>
+                        <TableHead>SO Number</TableHead>
+                        <TableHead>Notes</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="w-[100px]">Actions</TableHead>
                       </TableRow>
-                    ))
-                  ) : (
-                    <TableRow>
-                      <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
-                        {rows.length === 0 
-                          ? "No issues found." 
-                          : "No issues match your search criteria."}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-            </>
-          )}
+                    </TableHeader>
+                    <TableBody>
+                      {filteredRows.length ? (
+                        filteredRows.map((r) => (
+                          <TableRow key={r.issue_id}>
+                            <TableCell 
+                              className="font-medium cursor-pointer hover:bg-muted/50" 
+                              onClick={() => {
+                                setSelectedIssueId(r.issue_id);
+                                setDetailOpen(true);
+                              }}
+                            >
+                              {r.issue_id}
+                            </TableCell>
+                            <TableCell 
+                              className="cursor-pointer hover:bg-muted/50"
+                              onClick={() => {
+                                setSelectedIssueId(r.issue_id);
+                                setDetailOpen(true);
+                              }}
+                            >
+                              {r.issue_date ? new Date(r.issue_date).toLocaleString() : ""}
+                            </TableCell>
+                            <TableCell 
+                              className="cursor-pointer hover:bg-muted/50"
+                              onClick={() => {
+                                setSelectedIssueId(r.issue_id);
+                                setDetailOpen(true);
+                              }}
+                            >
+                              {r.project_name || r.project_code || ""}
+                            </TableCell>
+                            <TableCell 
+                              className="cursor-pointer hover:bg-muted/50"
+                              onClick={() => {
+                                setSelectedIssueId(r.issue_id);
+                                setDetailOpen(true);
+                              }}
+                            >
+                              {r.ogp_number || ""}
+                            </TableCell>
+                            <TableCell 
+                              className="cursor-pointer hover:bg-muted/50"
+                              onClick={() => {
+                                setSelectedIssueId(r.issue_id);
+                                setDetailOpen(true);
+                              }}
+                            >
+                              {r.dc_number || ""}
+                            </TableCell>
+                            <TableCell 
+                              className="cursor-pointer hover:bg-muted/50"
+                              onClick={() => {
+                                setSelectedIssueId(r.issue_id);
+                                setDetailOpen(true);
+                              }}
+                            >
+                              {r.so_number || ""}
+                            </TableCell>
+                            <TableCell className="max-w-[200px] truncate" title={r.notes || ""}>
+                              {r.notes || ""}
+                            </TableCell>
+                            <TableCell>
+                              {r.is_reversed ? (
+                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-red-100 text-red-800">
+                                  Reversed
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
+                                  Confirmed
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePrint(r.issue_id);
+                                  }}
+                                  className="h-8 w-8 p-0"
+                                >
+                                  <Printer className="h-4 w-4" />
+                                </Button>
+                                {!r.is_reversed && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleReverseIssue(r.issue_id);
+                                    }}
+                                    className="h-8 w-8 p-0"
+                                    title="Reverse Issue"
+                                  >
+                                    <RotateCcw className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      ) : (
+                        <TableRow>
+                          <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
+                            {rows.length === 0 
+                              ? "No issues found." 
+                              : "No issues match your search criteria."}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+                </>
+              )}
+            </TabsContent>
+
+            <TabsContent value="temporary" className="mt-6">
+              {tempIssuesError ? (
+                <div className="rounded-md border p-4 text-sm text-red-600 border-red-200 bg-red-50">{tempIssuesError}</div>
+              ) : tempIssuesLoading ? (
+                <div className="py-8 text-sm text-muted-foreground text-center">Loading temporary issues...</div>
+              ) : (
+                <>
+                  {/* Search Filters */}
+                  <div className="flex flex-wrap items-center gap-3 mb-4 p-4 bg-muted/50 rounded-lg">
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search by Issued To..."
+                        value={searchIssuedTo}
+                        onChange={(e) => setSearchIssuedTo(e.target.value)}
+                        className="max-w-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search by Status..."
+                        value={searchStatus}
+                        onChange={(e) => setSearchStatus(e.target.value)}
+                        className="max-w-xs"
+                      />
+                    </div>
+                    {(searchIssuedTo || searchStatus) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSearchIssuedTo("");
+                          setSearchStatus("");
+                        }}
+                      >
+                        Clear Filters
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Temp Issue ID</TableHead>
+                          <TableHead>Issue Time</TableHead>
+                          <TableHead>Issued To</TableHead>
+                          <TableHead>Expected Return</TableHead>
+                          <TableHead>Actual Return</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead>Notes</TableHead>
+                          <TableHead className="w-[100px]">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredTempIssues.length ? (
+                          filteredTempIssues.map((temp) => {
+                            const expectedReturn = temp.expected_return_date 
+                              ? new Date(temp.expected_return_date)
+                              : null;
+                            const isOverdue = expectedReturn && expectedReturn < new Date() && !temp.actual_return_date;
+                            
+                            return (
+                              <TableRow 
+                                key={temp.temp_issue_id}
+                                className="cursor-pointer hover:bg-muted/50"
+                                onClick={() => {
+                                  setSelectedTempIssueId(temp.temp_issue_id);
+                                  setTempDetailOpen(true);
+                                }}
+                              >
+                                <TableCell className="font-medium">
+                                  {temp.temp_issue_id}
+                                </TableCell>
+                                <TableCell>
+                                  {temp.issue_time ? new Date(temp.issue_time).toLocaleString() : ""}
+                                </TableCell>
+                                <TableCell>{temp.issued_to || "—"}</TableCell>
+                                <TableCell>
+                                  {expectedReturn 
+                                    ? expectedReturn.toLocaleDateString()
+                                    : "—"}
+                                </TableCell>
+                                <TableCell>
+                                  {temp.actual_return_date 
+                                    ? new Date(temp.actual_return_date).toLocaleDateString()
+                                    : "—"}
+                                </TableCell>
+                                <TableCell>
+                                  {isOverdue ? (
+                                    <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-red-100 text-red-800">
+                                      Overdue
+                                    </span>
+                                  ) : temp.status === "RETURNED" ? (
+                                    <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
+                                      Returned
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                                      {temp.status || "ISSUED"}
+                                    </span>
+                                  )}
+                                </TableCell>
+                                <TableCell className="max-w-[200px] truncate" title={temp.notes || ""}>
+                                  {temp.notes || "—"}
+                                </TableCell>
+                                <TableCell onClick={(e) => e.stopPropagation()}>
+                                  {temp.status !== "RETURNED" ? (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleReturnTempIssue(temp.temp_issue_id);
+                                      }}
+                                      className="h-8"
+                                      title="Mark as Returned"
+                                    >
+                                      <ArrowLeft className="h-4 w-4 mr-1" />
+                                      Return
+                                    </Button>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">Returned</span>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })
+                        ) : (
+                          <TableRow>
+                            <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                              {tempIssues.length === 0 
+                                ? "No temporary issues found." 
+                                : "No temporary issues match your search criteria."}
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </>
+              )}
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
 
       <AddIssueModal open={addOpen} onClose={() => setAddOpen(false)} onIssueAdded={() => {
+        setRefreshKey(prev => prev + 1);
+      }} />
+
+      <AddTemporaryIssueModal open={tempIssueOpen} onClose={() => setTempIssueOpen(false)} onIssueAdded={() => {
         setRefreshKey(prev => prev + 1);
       }} />
 
@@ -424,6 +748,15 @@ export default function IssuesPage() {
           setSelectedIssueId(null);
         }} 
         issueId={selectedIssueId} 
+      />
+
+      <TempIssueDetailModal 
+        open={tempDetailOpen} 
+        onClose={() => {
+          setTempDetailOpen(false);
+          setSelectedTempIssueId(null);
+        }} 
+        tempIssueId={selectedTempIssueId} 
       />
     </div>
   );
