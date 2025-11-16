@@ -1,0 +1,137 @@
+import { NextResponse } from "next/server";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { createClient as createServerClient } from "@/lib/supabase/server";
+
+// This route requires service role key for full database access
+export async function GET() {
+  try {
+    // Verify user is authenticated
+    const supabaseServer = await createServerClient();
+    const { data: { user }, error: authError } = await supabaseServer.auth.getUser();
+    
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Unauthorized. Please log in to access backups." },
+        { status: 401 }
+      );
+    }
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (!supabaseUrl || !supabaseServiceKey) {
+      return NextResponse.json(
+        { error: "Backup service not configured. Missing Supabase credentials." },
+        { status: 500 }
+      );
+    }
+
+    // Create admin client with service role key
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
+
+    // Get database connection string from environment
+    const dbUrl = process.env.DATABASE_URL || process.env.SUPABASE_DB_URL;
+    
+    if (!dbUrl) {
+      // Fallback: Generate SQL dump using Supabase REST API
+      return await generateBackupViaAPI(supabaseAdmin);
+    }
+
+    // If we have direct DB access, we could use pg_dump here
+    // For now, use API-based backup
+    return await generateBackupViaAPI(supabaseAdmin);
+  } catch (error) {
+    console.error("Backup error:", error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to generate backup" },
+      { status: 500 }
+    );
+  }
+}
+
+async function generateBackupViaAPI(supabase: SupabaseClient) {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
+  const backupName = `wms_backup_${timestamp}.sql`;
+  
+  let sqlDump = `-- WMS Database Backup
+-- Generated: ${new Date().toISOString()}
+-- Database: ${process.env.NEXT_PUBLIC_SUPABASE_URL}
+
+BEGIN;
+
+`;
+
+  // List of tables to backup (in order to respect foreign keys)
+  const tables = [
+    "projects",
+    "item_groups",
+    "vendors",
+    "items",
+    "receipt_headers",
+    "receipt_lines",
+    "item_serials",
+    "issues_headers",
+    "issues_lines",
+    "issue_serials",
+    "temp_issues_headers",
+    "temp_issues_lines",
+  ];
+
+  try {
+    // Backup each table
+    for (const table of tables) {
+      sqlDump += `\n-- Table: ${table}\n`;
+      
+      // Get all data from table
+      const { data, error } = await supabase
+        .from(table)
+        .select("*")
+        .limit(100000); // Reasonable limit
+
+      if (error) {
+        sqlDump += `-- Error reading table ${table}: ${error.message}\n`;
+        continue;
+      }
+
+      if (!data || data.length === 0) {
+        sqlDump += `-- Table ${table} is empty\n`;
+        continue;
+      }
+
+      // Generate INSERT statements
+      for (const row of data) {
+        const columns = Object.keys(row);
+        const values = columns.map((col) => {
+          const value = row[col];
+          if (value === null) return "NULL";
+          if (typeof value === "string") {
+            return `'${value.replace(/'/g, "''")}'`;
+          }
+          if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+          if (value instanceof Date) return `'${value.toISOString()}'`;
+          return String(value);
+        });
+
+        sqlDump += `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${values.join(", ")});\n`;
+      }
+    }
+
+    sqlDump += "\nCOMMIT;\n";
+
+    // Return as downloadable file
+    return new NextResponse(sqlDump, {
+      headers: {
+        "Content-Type": "application/sql",
+        "Content-Disposition": `attachment; filename="${backupName}"`,
+      },
+    });
+  } catch (error) {
+    throw new Error(`Failed to generate backup: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
+}
+
