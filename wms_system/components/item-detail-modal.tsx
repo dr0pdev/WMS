@@ -45,6 +45,38 @@ type IssueHistory = {
   project_name: string | null;
 };
 
+type ReceiptLineData = {
+  receipt_id: number;
+  quantity: number | null;
+  receipt_headers?: {
+    created_at: string;
+    po_number: string | null;
+    igp_number: string | null;
+    vendors?: { vendor_name: string } | { vendor_name: string }[] | null;
+  } | {
+    created_at: string;
+    po_number: string | null;
+    igp_number: string | null;
+    vendors?: { vendor_name: string } | { vendor_name: string }[] | null;
+  }[] | null;
+};
+
+type IssueLineData = {
+  issue_id: number;
+  quantity: number | null;
+  issues_headers?: {
+    issue_date: string;
+    ogp_number: string | null;
+    dc_number: string | null;
+    projects?: { project_name: string } | { project_name: string }[] | null;
+  } | {
+    issue_date: string;
+    ogp_number: string | null;
+    dc_number: string | null;
+    projects?: { project_name: string } | { project_name: string }[] | null;
+  }[] | null;
+};
+
 export function ItemDetailModal({ open, onClose, itemId }: ItemDetailModalProps) {
   const [itemDetails, setItemDetails] = useState<ItemDetails | null>(null);
   const [receiptHistory, setReceiptHistory] = useState<ReceiptHistory[]>([]);
@@ -148,7 +180,7 @@ export function ItemDetailModal({ open, onClose, itemId }: ItemDetailModalProps)
         if (receiptError) throw receiptError;
 
         if (!cancelled && receiptData) {
-          const receipts: ReceiptHistory[] = receiptData.map((r: any) => {
+          const receipts: ReceiptHistory[] = (receiptData as ReceiptLineData[]).map((r) => {
             const header = Array.isArray(r.receipt_headers) ? r.receipt_headers[0] : r.receipt_headers;
             const vendor = Array.isArray(header?.vendors) ? header.vendors[0] : header?.vendors;
             return {
@@ -184,7 +216,7 @@ export function ItemDetailModal({ open, onClose, itemId }: ItemDetailModalProps)
         if (issueError) throw issueError;
 
         if (!cancelled && issueData) {
-          const issues: IssueHistory[] = issueData.map((i: any) => {
+          const issues: IssueHistory[] = (issueData as IssueLineData[]).map((i) => {
             const header = Array.isArray(i.issues_headers) ? i.issues_headers[0] : i.issues_headers;
             const project = Array.isArray(header?.projects) ? header.projects[0] : header?.projects;
             return {

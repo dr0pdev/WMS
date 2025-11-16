@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 
 // This route requires service role key for full database access
-export async function GET(request: Request) {
+export async function GET() {
   try {
     // Verify user is authenticated
     const supabaseServer = await createServerClient();
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     }
 
     // Create admin client with service role key
-    const supabase = createClient(supabaseUrl, supabaseServiceKey, {
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
@@ -39,12 +39,12 @@ export async function GET(request: Request) {
     
     if (!dbUrl) {
       // Fallback: Generate SQL dump using Supabase REST API
-      return await generateBackupViaAPI(supabase);
+      return await generateBackupViaAPI(supabaseAdmin);
     }
 
     // If we have direct DB access, we could use pg_dump here
     // For now, use API-based backup
-    return await generateBackupViaAPI(supabase);
+    return await generateBackupViaAPI(supabaseAdmin);
   } catch (error) {
     console.error("Backup error:", error);
     return NextResponse.json(
@@ -54,7 +54,7 @@ export async function GET(request: Request) {
   }
 }
 
-async function generateBackupViaAPI(supabase: ReturnType<typeof createClient>) {
+async function generateBackupViaAPI(supabase: SupabaseClient) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
   const backupName = `wms_backup_${timestamp}.sql`;
   
