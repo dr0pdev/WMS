@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft } from "lucide-react";
+import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { AddIssueModal } from "@/components/add-issue-modal";
 import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
@@ -274,6 +274,48 @@ export default function IssuesPage() {
     } catch (error) {
       console.error("Error reversing issue:", error);
       toast.error(error instanceof Error ? error.message : "Failed to reverse issue");
+    }
+  };
+
+  const handleExtendTempIssue = async (tempIssueId: number) => {
+    try {
+      const supabase = await createClient();
+      
+      // Get current expected return date
+      const { data: tempIssue, error: tempIssueError } = await supabase
+        .from("temp_issues_headers")
+        .select("expected_return_date, status")
+        .eq("temp_issue_id", tempIssueId)
+        .single();
+      
+      if (tempIssueError) throw tempIssueError;
+      if (tempIssue.status === "RETURNED") {
+        toast.error("Cannot extend a returned issue");
+        return;
+      }
+
+      // Calculate new expected return date (add one day)
+      const currentDate = tempIssue.expected_return_date 
+        ? new Date(tempIssue.expected_return_date)
+        : new Date();
+      const newDate = new Date(currentDate);
+      newDate.setDate(newDate.getDate() + 1);
+
+      // Update the expected return date
+      const { error: updateError } = await supabase
+        .from("temp_issues_headers")
+        .update({ expected_return_date: newDate.toISOString() })
+        .eq("temp_issue_id", tempIssueId);
+      
+      if (updateError) throw updateError;
+
+      toast.success("Temporary issue extended by one day");
+      
+      // Refresh the list
+      setRefreshKey(prev => prev + 1);
+    } catch (error) {
+      console.error("Error extending temporary issue:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to extend temporary issue");
     }
   };
 
@@ -694,19 +736,34 @@ export default function IssuesPage() {
                                 </TableCell>
                                 <TableCell onClick={(e) => e.stopPropagation()}>
                                   {temp.status !== "RETURNED" ? (
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleReturnTempIssue(temp.temp_issue_id);
-                                      }}
-                                      className="h-8"
-                                      title="Mark as Returned"
-                                    >
-                                      <ArrowLeft className="h-4 w-4 mr-1" />
-                                      Return
-                                    </Button>
+                                    <div className="flex items-center gap-2">
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleExtendTempIssue(temp.temp_issue_id);
+                                        }}
+                                        className="h-8"
+                                        title="Extend by one day"
+                                      >
+                                        <CalendarPlus className="h-4 w-4 mr-1" />
+                                        Extend
+                                      </Button>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleReturnTempIssue(temp.temp_issue_id);
+                                        }}
+                                        className="h-8"
+                                        title="Mark as Returned"
+                                      >
+                                        <ArrowLeft className="h-4 w-4 mr-1" />
+                                        Return
+                                      </Button>
+                                    </div>
                                   ) : (
                                     <span className="text-xs text-muted-foreground">Returned</span>
                                   )}
