@@ -5,8 +5,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
-import { Package, X } from "lucide-react";
+import { Package, X, Printer } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { printItemDetails } from "@/components/item-print-modal";
 
 type ItemDetailModalProps = {
   open: boolean;
@@ -258,10 +259,23 @@ export function ItemDetailModal({ open, onClose, itemId }: ItemDetailModalProps)
                 {itemDetails ? itemDetails.part_number : "Item Details"}
               </CardTitle>
             </div>
-            <Button variant="outline" size="sm" onClick={onClose}>
-              <X className="h-4 w-4 mr-2" />
-              Close
-            </Button>
+            <div className="flex items-center gap-2">
+              {itemDetails && (
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => printItemDetails(itemDetails.id)}
+                  title="Print Item Details"
+                >
+                  <Printer className="h-4 w-4 mr-2" />
+                  Print
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={onClose}>
+                <X className="h-4 w-4 mr-2" />
+                Close
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="overflow-y-auto flex-1">
             {error && (
