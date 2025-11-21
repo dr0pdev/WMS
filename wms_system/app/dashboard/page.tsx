@@ -25,6 +25,43 @@ const CHART_COLORS = [
   "#8B5CF6", "#10B981", "#F97316", "#84CC16", "#14B8A6",
 ];
 
+// Custom tooltip for Pie Chart showing percentage
+const PieTooltip = (props: any) => {
+  const { active, payload } = props;
+  if (!active || !payload || !payload[0]) return null;
+  
+  const data = payload[0];
+  const total = (data.payload as any)?.total || 0;
+  const value = data.value as number;
+  const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : "0.0";
+  
+  return (
+    <div className="rounded-lg border bg-background p-2 shadow-md">
+      <p className="font-medium">{data.name}</p>
+      <p className="text-sm text-muted-foreground">
+        Value: {value.toLocaleString()} ({percentage}%)
+      </p>
+    </div>
+  );
+};
+
+// Custom tooltip for Line Chart
+const LineTooltip = (props: any) => {
+  const { active, payload, label } = props;
+  if (!active || !payload || !payload.length) return null;
+  
+  return (
+    <div className="rounded-lg border bg-background p-2 shadow-md">
+      <p className="font-medium mb-2">{label}</p>
+      {payload.map((entry: any, index: number) => (
+        <p key={index} className="text-sm" style={{ color: entry.color }}>
+          {entry.name}: {typeof entry.value === 'number' ? entry.value.toLocaleString() : entry.value}
+        </p>
+      ))}
+    </div>
+  );
+};
+
 export default function DashboardPage() {
   const [showAddItem, setShowAddItem] = useState(false);
   const [loadingCounts, setLoadingCounts] = useState(true);
@@ -42,7 +79,7 @@ export default function DashboardPage() {
   const [inventorySeries, setInventorySeries] = useState<Array<Record<string, string | number>>>([]);
   const [inventoryStacks, setInventoryStacks] = useState<string[]>([]);
   const [, setTopMovers] = useState<Array<{ part_number: string; movement: number }>>([]);
-  const [stockByGroup, setStockByGroup] = useState<Array<{ name: string; value: number }>>([]);
+  const [stockByGroup, setStockByGroup] = useState<Array<{ name: string; value: number; total?: number }>>([]);
 
   const refreshCounts = () => {
     // Reset the groups loaded state to force reload
@@ -182,8 +219,29 @@ export default function DashboardPage() {
         const sinceISO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
         const { data: groupsData } = await supabase.from("item_groups").select("item_group_id, name");
         const groupIdToName: Record<string, string> = Object.fromEntries((groupsData as Array<{ item_group_id: number; name: string }> || []).map((g) => [String(g.item_group_id), g.name]));
-        const { data: itemsData } = await supabase.from("items").select("part_number, item_group_id, quantity");
-        const partToGroupName: Record<string, string> = Object.fromEntries((itemsData as Array<{ part_number: string; item_group_id: number; quantity: number }> || []).map((it) => [String(it.part_number), groupIdToName[String(it.item_group_id)] || "Other"]));
+        const { data: itemsData } = await supabase.from("items").select("part_number, item_group_id, quantity, uom");
+        const partToGroupName: Record<string, string> = Object.fromEntries((itemsData as Array<{ part_number: string; item_group_id: number; quantity: number; uom?: string }> || []).map((it) => [String(it.part_number), groupIdToName[String(it.item_group_id)] || "Other"]));
+        // Create mapping from part_number to UoM for normalization
+        const partToUom: Record<string, string> = Object.fromEntries((itemsData as Array<{ part_number: string; uom?: string }> || []).map((it) => [String(it.part_number), (it.uom || "").toLowerCase().trim()]));
+        
+        // Helper function to normalize quantity based on UoM
+        // Only counting units (Nos, pcs, etc.) use actual quantities
+        // All other units (length, weight, volume, area, etc.) are normalized to 1
+        const normalizeQuantity = (partNumber: string, quantity: number): number => {
+          const uom = partToUom[partNumber] || "";
+          // List of counting/discrete units that should use actual quantities
+          const countingUnits = [
+            "nos", "no", "pcs", "pc", "pieces", "piece", 
+            "units", "unit", "each", "qty", "quantity",
+            "count", "cnt", "pkg", "package", "packages",
+            "box", "boxes", "carton", "cartons", "bundle", "bundles"
+          ];
+          // If UoM is empty or not a counting unit, normalize to 1
+          if (!uom || !countingUnits.includes(uom)) {
+            return 1; // Treat as 1 quantity for non-counting units
+          }
+          return quantity; // Use actual quantity for counting units
+        };
         const { data: hdrs } = await supabase.from("receipt_headers").select("receipt_id, created_at").gte("created_at", sinceISO);
         const receiptIds = (hdrs as Array<{ receipt_id: number; created_at: string }> || []).map((h) => h.receipt_id);
         let recLines: Array<{ receipt_id: number; item_id: number; quantity: number }> = [];
@@ -191,11 +249,17 @@ export default function DashboardPage() {
         if (receiptIds.length) {
           const { data: rl } = await supabase.from("receipt_lines").select("receipt_id, item_id, quantity").in("receipt_id", receiptIds);
           recLines = (rl as Array<{ receipt_id: number; item_id: number; quantity: number }>) || [];
-          // Get part numbers for these items
+          // Get part numbers for these items (UoM already fetched in initial itemsData)
           const itemIds = Array.from(new Set(recLines.map(l => l.item_id)));
           if (itemIds.length) {
-            const { data: itemsData } = await supabase.from("items").select("id, part_number").in("id", itemIds);
-            itemIdToPart = Object.fromEntries((itemsData as Array<{ id: number; part_number: string }> || []).map(i => [i.id, i.part_number]));
+            const { data: itemsData } = await supabase.from("items").select("id, part_number, uom").in("id", itemIds);
+            itemIdToPart = Object.fromEntries((itemsData as Array<{ id: number; part_number: string; uom?: string }> || []).map(i => [i.id, i.part_number]));
+            // Update partToUom mapping with any items that might not be in the initial fetch
+            (itemsData as Array<{ part_number: string; uom?: string }> || []).forEach(it => {
+              if (!partToUom[it.part_number]) {
+                partToUom[it.part_number] = (it.uom || "").toLowerCase().trim();
+              }
+            });
           }
         }
         const recIdToDate: Record<string, string> = Object.fromEntries((hdrs as Array<{ receipt_id: number; created_at: string }> || []).map((h) => [String(h.receipt_id), h.created_at]));
@@ -211,13 +275,19 @@ export default function DashboardPage() {
           `)
           .gte("issues_headers.issue_date", sinceISO);
         
-        // Get part numbers for issue items
+        // Get part numbers for issue items (UoM already fetched in initial itemsData)
         let issueItemIdToPart: Record<number, string> = {};
         if (issuesData && issuesData.length) {
           const issueItemIds = Array.from(new Set((issuesData as Array<{ item_id: number }>).map(i => i.item_id)));
           if (issueItemIds.length) {
-            const { data: itemsData } = await supabase.from("items").select("id, part_number").in("id", issueItemIds);
-            issueItemIdToPart = Object.fromEntries((itemsData as Array<{ id: number; part_number: string }> || []).map(i => [i.id, i.part_number]));
+            const { data: itemsData } = await supabase.from("items").select("id, part_number, uom").in("id", issueItemIds);
+            issueItemIdToPart = Object.fromEntries((itemsData as Array<{ id: number; part_number: string; uom?: string }> || []).map(i => [i.id, i.part_number]));
+            // Update partToUom mapping with any items that might not be in the initial fetch
+            (itemsData as Array<{ part_number: string; uom?: string }> || []).forEach(it => {
+              if (!partToUom[it.part_number]) {
+                partToUom[it.part_number] = (it.uom || "").toLowerCase().trim();
+              }
+            });
           }
         }
         
@@ -239,14 +309,16 @@ export default function DashboardPage() {
           const g = partToGroupName[partNum] || "Other";
           groupsSet.add(g);
           const key = `${dk}::${g}`;
-          dayGroupToReceipts[key] = (dayGroupToReceipts[key] || 0) + Number(r.quantity || 0);
+          const normalizedQty = normalizeQuantity(partNum, Number(r.quantity || 0));
+          dayGroupToReceipts[key] = (dayGroupToReceipts[key] || 0) + normalizedQty;
         }
         for (const is of (issues || [])) {
           const dk = dayKey(is.issue_date);
           const g = partToGroupName[String(is.part_number)] || "Other";
           groupsSet.add(g);
           const key = `${dk}::${g}`;
-          dayGroupToIssues[key] = (dayGroupToIssues[key] || 0) + Number(is.quantity || 0);
+          const normalizedQty = normalizeQuantity(String(is.part_number), Number(is.quantity || 0));
+          dayGroupToIssues[key] = (dayGroupToIssues[key] || 0) + normalizedQty;
         }
         const stacks = Array.from(groupsSet).sort();
         const days = new Set<string>();
@@ -265,18 +337,29 @@ export default function DashboardPage() {
         const moverMap: Record<string, number> = {};
         for (const r of recLines) {
           const partNum = itemIdToPart[r.item_id] || "";
-          if (partNum) moverMap[partNum] = (moverMap[partNum] || 0) + Number(r.quantity || 0);
+          if (partNum) {
+            const normalizedQty = normalizeQuantity(partNum, Number(r.quantity || 0));
+            moverMap[partNum] = (moverMap[partNum] || 0) + normalizedQty;
+          }
         }
         for (const is of (issues || [])) {
-          if (is.part_number) moverMap[is.part_number] = (moverMap[is.part_number] || 0) + Number(is.quantity || 0);
+          if (is.part_number) {
+            const normalizedQty = normalizeQuantity(String(is.part_number), Number(is.quantity || 0));
+            moverMap[is.part_number] = (moverMap[is.part_number] || 0) + normalizedQty;
+          }
         }
         const movers = Object.entries(moverMap).map(([part_number, movement]) => ({ part_number, movement })).sort((a, b) => b.movement - a.movement).slice(0, 10);
         const groupQty: Record<string, number> = {};
-        for (const it of (itemsData as Array<{ item_group_id: number; quantity: number }> || [])) {
+        // Use the initial itemsData which includes uom
+        const allItemsData = itemsData as Array<{ part_number: string; item_group_id: number; quantity: number; uom?: string }> || [];
+        for (const it of allItemsData) {
           const g = groupIdToName[String(it.item_group_id)] || "Other";
-          groupQty[g] = (groupQty[g] || 0) + Number(it.quantity || 0);
+          const normalizedQty = normalizeQuantity(String(it.part_number), Number(it.quantity || 0));
+          groupQty[g] = (groupQty[g] || 0) + normalizedQty;
         }
-        const donut = Object.entries(groupQty).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+        const donutEntries = Object.entries(groupQty).map(([name, value]) => ({ name, value }));
+        const totalStock = donutEntries.reduce((sum, entry) => sum + entry.value, 0);
+        const donut = donutEntries.map(entry => ({ ...entry, total: totalStock })).sort((a, b) => b.value - a.value);
         if (!cancelled) {
           setInventoryStacks(stacks);
           setInventorySeries(series);
@@ -307,7 +390,7 @@ export default function DashboardPage() {
               <LineChart data={inventorySeries}>
                 <XAxis dataKey="day" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip />
+                <Tooltip content={<LineTooltip />} />
                 {/* Legend intentionally omitted to avoid type mismatch in current setup */}
                 {inventoryStacks.map((g, idx) => (
                   <Line key={g} type="monotone" dataKey={g} strokeWidth={2} dot={false} stroke={CHART_COLORS[idx % CHART_COLORS.length]} />
@@ -329,7 +412,7 @@ export default function DashboardPage() {
                     <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                   ))}
                 </Pie>
-                <Tooltip />
+                <Tooltip content={<PieTooltip />} />
               </PieChart>
             </ResponsiveContainer>
           </CardContent>
