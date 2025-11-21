@@ -26,13 +26,24 @@ const CHART_COLORS = [
 ];
 
 // Custom tooltip for Pie Chart showing percentage
-const PieTooltip = (props: any) => {
+type PieTooltipProps = {
+  active?: boolean;
+  payload?: Array<{
+    name?: string;
+    value?: number;
+    payload?: {
+      total?: number;
+    };
+  }>;
+};
+
+const PieTooltip = (props: PieTooltipProps) => {
   const { active, payload } = props;
   if (!active || !payload || !payload[0]) return null;
   
   const data = payload[0];
-  const total = (data.payload as any)?.total || 0;
-  const value = data.value as number;
+  const total = data.payload?.total || 0;
+  const value = data.value ?? 0;
   const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : "0.0";
   
   return (
@@ -46,14 +57,24 @@ const PieTooltip = (props: any) => {
 };
 
 // Custom tooltip for Line Chart
-const LineTooltip = (props: any) => {
+type LineTooltipProps = {
+  active?: boolean;
+  payload?: Array<{
+    name?: string;
+    value?: number | string;
+    color?: string;
+  }>;
+  label?: string;
+};
+
+const LineTooltip = (props: LineTooltipProps) => {
   const { active, payload, label } = props;
   if (!active || !payload || !payload.length) return null;
   
   return (
     <div className="rounded-lg border bg-background p-2 shadow-md">
       <p className="font-medium mb-2">{label}</p>
-      {payload.map((entry: any, index: number) => (
+      {payload.map((entry, index) => (
         <p key={index} className="text-sm" style={{ color: entry.color }}>
           {entry.name}: {typeof entry.value === 'number' ? entry.value.toLocaleString() : entry.value}
         </p>
