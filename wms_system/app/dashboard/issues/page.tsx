@@ -10,6 +10,7 @@ import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
 import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
 import { printIssue } from "@/components/issue-print-modal";
+import { printTempIssue } from "@/components/temp-issue-print-modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
@@ -193,6 +194,10 @@ export default function IssuesPage() {
 
   const handlePrint = (issueId: number) => {
     printIssue(issueId);
+  };
+
+  const handlePrintTempIssue = (tempIssueId: number) => {
+    printTempIssue(tempIssueId);
   };
 
   const handleReverseIssue = async (issueId: number) => {
@@ -735,38 +740,52 @@ export default function IssuesPage() {
                                   {temp.notes || "—"}
                                 </TableCell>
                                 <TableCell onClick={(e) => e.stopPropagation()}>
-                                  {temp.status !== "RETURNED" ? (
-                                    <div className="flex items-center gap-2">
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleExtendTempIssue(temp.temp_issue_id);
-                                        }}
-                                        className="h-8"
-                                        title="Extend by one day"
-                                      >
-                                        <CalendarPlus className="h-4 w-4 mr-1" />
-                                        Extend
-                                      </Button>
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleReturnTempIssue(temp.temp_issue_id);
-                                        }}
-                                        className="h-8"
-                                        title="Mark as Returned"
-                                      >
-                                        <ArrowLeft className="h-4 w-4 mr-1" />
-                                        Return
-                                      </Button>
-                                    </div>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">Returned</span>
-                                  )}
+                                  <div className="flex items-center gap-2">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handlePrintTempIssue(temp.temp_issue_id);
+                                      }}
+                                      className="h-8 w-8 p-0"
+                                      title="Print Temporary Issue"
+                                    >
+                                      <Printer className="h-4 w-4" />
+                                    </Button>
+                                    {temp.status !== "RETURNED" ? (
+                                      <>
+                                        <Button
+                                          variant="outline"
+                                          size="sm"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleExtendTempIssue(temp.temp_issue_id);
+                                          }}
+                                          className="h-8"
+                                          title="Extend by one day"
+                                        >
+                                          <CalendarPlus className="h-4 w-4 mr-1" />
+                                          Extend
+                                        </Button>
+                                        <Button
+                                          variant="outline"
+                                          size="sm"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleReturnTempIssue(temp.temp_issue_id);
+                                          }}
+                                          className="h-8"
+                                          title="Mark as Returned"
+                                        >
+                                          <ArrowLeft className="h-4 w-4 mr-1" />
+                                          Return
+                                        </Button>
+                                      </>
+                                    ) : (
+                                      <span className="text-xs text-muted-foreground">Returned</span>
+                                    )}
+                                  </div>
                                 </TableCell>
                               </TableRow>
                             );
