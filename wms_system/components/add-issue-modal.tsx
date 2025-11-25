@@ -511,17 +511,23 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   const supabase = await createClient();
                   // Validate all selected lines against latest stock
                   const entries = Object.entries(selectedLines).filter(([, v]) => String(v).trim() !== "");
-                  // Fetch all selected items quantities in one go
+                  // Fetch all selected items quantities in one go - filter by project_code to get correct items
                   const parts = entries.map(([p]) => p);
                   const { data: stockRows, error: stockErr } = await supabase
                     .from("items")
-                    .select("part_number, quantity")
-                    .in("part_number", parts);
+                    .select("id, part_number, quantity")
+                    .in("part_number", parts)
+                    .eq("project_code", Number(projectCode));
                   if (stockErr) throw stockErr;
-                  const stockByPart: Record<string, number> = Object.fromEntries((stockRows as Array<{ part_number: string; quantity: number | null }> || []).map((r) => [r.part_number, r.quantity ?? 0]));
+                  const stockByPart: Record<string, { quantity: number; id: number }> = Object.fromEntries(
+                    (stockRows as Array<{ id: number; part_number: string; quantity: number | null }> || []).map((r) => [
+                      r.part_number,
+                      { quantity: r.quantity ?? 0, id: r.id }
+                    ])
+                  );
                   for (const [part, qtyStr] of entries) {
                     const need = Number(qtyStr);
-                    const avail = stockByPart[part] ?? 0;
+                    const avail = stockByPart[part]?.quantity ?? 0;
                     if (!Number.isFinite(need) || need <= 0 || avail < need) {
                       setError(`Insufficient stock for ${part}. Available ${avail}, requested ${need}.`);
                       setBusy(false);
@@ -547,16 +553,9 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   const headerId = headerRows?.[0]?.issue_id as number | undefined;
                   if (!headerId) throw new Error("Failed to create issue header");
 
-                  // Get item IDs for the parts being issued
-                  const { data: itemsWithIds, error: itemsErr } = await supabase
-                    .from("items")
-                    .select("id, part_number")
-                    .in("part_number", parts)
-                    .eq("project_code", Number(projectCode));
-                  if (itemsErr) throw itemsErr;
-                  
+                  // Use item IDs from stock validation query (already filtered by project_code)
                   const partToItemId: Record<string, number> = Object.fromEntries(
-                    (itemsWithIds as Array<{ id: number; part_number: string }> || []).map((it) => [it.part_number, it.id])
+                    Object.entries(stockByPart).map(([part, data]) => [part, data.id])
                   );
 
                   // Create issue lines using item_id and get their IDs
@@ -575,7 +574,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   for (const { item_id, quantity } of lineRows) {
                     // Get the part_number for this item_id to look up current stock
                     const partNumber = Object.keys(partToItemId).find(key => partToItemId[key] === item_id);
-                    const currentQty = partNumber ? (stockByPart[partNumber] ?? 0) : 0;
+                    const currentQty = partNumber ? (stockByPart[partNumber]?.quantity ?? 0) : 0;
                     const newQty = Math.max(0, currentQty - quantity);
                     const { error: updErr } = await supabase
                       .from("items")
