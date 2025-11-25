@@ -16,6 +16,7 @@ import {
   Users,
   Layers,
   Database,
+  Info,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -31,6 +32,7 @@ const navigation = [
   { name: "Projects", href: "/dashboard/projects", icon: FolderKanban },
   { name: "Vendors", href: "/dashboard/vendors", icon: Users },
   { name: "Backup", href: "/dashboard/backup", icon: Database },
+  { name: "About", href: "/dashboard/about", icon: Info },
 ];
 
 export function Sidebar({ className }: SidebarProps) {
