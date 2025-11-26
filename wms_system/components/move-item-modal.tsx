@@ -68,7 +68,7 @@ export function MoveItemModal({
       const { data, error } = await supabase
         .from("projects")
         .select("project_code, project_name, project_status")
-        .neq("project_code", currentProjectCode) // Exclude current project
+        .neq("project_code", Number(currentProjectCode)) // Exclude current project
         .eq("project_status", "ACTIVE") // Only show active projects
         .order("project_name", { ascending: true });
 
@@ -76,7 +76,10 @@ export function MoveItemModal({
         throw error;
       }
 
-      setProjects(data || []);
+      setProjects((data || []).map(p => ({
+        ...p,
+        project_code: String(p.project_code)
+      })));
     } catch (err: unknown) {
       console.error("Error fetching projects:", err);
       toast.error("Failed to load projects");
@@ -119,19 +122,48 @@ export function MoveItemModal({
         .from("items")
         .select("id, item_group_id, item_location")
         .eq("part_number", item.part_number)
-        .eq("project_code", currentProjectCode)
+        .eq("project_code", Number(currentProjectCode))
         .single();
 
       if (sourceError) throw sourceError;
 
       if (quantityToMove === item.quantity) {
-        // Moving all quantity - just update project_code
-        const { error } = await supabase
+        // Moving all quantity - check if item already exists in target project
+        const { data: existingTargetItem, error: checkError } = await supabase
           .from("items")
-          .update({ project_code: targetProjectCode })
-          .eq("id", sourceItem.id);
+          .select("id, quantity")
+          .eq("part_number", item.part_number)
+          .eq("project_code", Number(targetProjectCode))
+          .maybeSingle();
 
-        if (error) throw error;
+        if (checkError) throw checkError;
+
+        if (existingTargetItem) {
+          // Item exists in target - add quantity and set source item quantity to 0
+          // Don't delete source item as it may have foreign key references (receipt_lines, etc.)
+          const { error: updateTargetError } = await supabase
+            .from("items")
+            .update({ quantity: existingTargetItem.quantity + quantityToMove })
+            .eq("id", existingTargetItem.id);
+
+          if (updateTargetError) throw updateTargetError;
+
+          // Set source item quantity to 0 instead of deleting (preserves foreign key references)
+          const { error: updateSourceError } = await supabase
+            .from("items")
+            .update({ quantity: 0 })
+            .eq("id", sourceItem.id);
+
+          if (updateSourceError) throw updateSourceError;
+        } else {
+          // No item in target - just update project_code
+          const { error } = await supabase
+            .from("items")
+            .update({ project_code: Number(targetProjectCode) })
+            .eq("id", sourceItem.id);
+
+          if (error) throw error;
+        }
       } else {
         // Moving partial quantity - need to split
         // 1. Reduce quantity in source project
@@ -147,7 +179,7 @@ export function MoveItemModal({
           .from("items")
           .select("id, quantity")
           .eq("part_number", item.part_number)
-          .eq("project_code", targetProjectCode)
+          .eq("project_code", Number(targetProjectCode))
           .maybeSingle();
 
         if (targetCheckError) throw targetCheckError;
@@ -170,7 +202,7 @@ export function MoveItemModal({
               uom: item.uom,
               quantity: quantityToMove,
               item_group_id: sourceItem.item_group_id,
-              project_code: targetProjectCode,
+              project_code: Number(targetProjectCode),
               item_location: sourceItem.item_location,
             });
 
@@ -185,7 +217,26 @@ export function MoveItemModal({
       setQuantityToMove(0);
     } catch (err: unknown) {
       console.error("Error moving item:", err);
-      toast.error("Failed to move item");
+      
+      // Extract error message from Supabase error or generic error
+      let errorMessage = "Failed to move item";
+      if (err instanceof Error) {
+        errorMessage = err.message;
+      } else if (err && typeof err === 'object' && 'message' in err) {
+        errorMessage = String(err.message);
+      } else if (err && typeof err === 'object' && 'code' in err) {
+        // Supabase error with code
+        const code = String(err.code);
+        if (code === '23505') {
+          errorMessage = "An item with this part number already exists in the target project";
+        } else if (code === '23503') {
+          errorMessage = "Invalid project or item reference";
+        } else {
+          errorMessage = `Database error: ${code}`;
+        }
+      }
+      
+      toast.error(errorMessage);
     } finally {
       setLoading(false);
     }
