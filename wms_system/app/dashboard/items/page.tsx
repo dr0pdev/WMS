@@ -14,6 +14,7 @@ import { Package } from "lucide-react";
 import { toast } from "sonner";
 
 type Item = {
+  id: number;
   part_number: string;
   description: string;
   uom: string;
@@ -42,7 +43,7 @@ export default function ItemsPage() {
   const [filterUom, setFilterUom] = useState("");
   const [filterQtyMin, setFilterQtyMin] = useState("");
   const [filterQtyMax, setFilterQtyMax] = useState("");
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string; is_default?: boolean | null }[]>([]);
   const [projects, setProjects] = useState<{ project_code: string; project_name: string }[]>([]);
   const [bulkUom, setBulkUom] = useState("");
@@ -50,7 +51,7 @@ export default function ItemsPage() {
   const [bulkItemGroupName, setBulkItemGroupName] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
-  const [quantityEdits, setQuantityEdits] = useState<Record<string, string>>({});
+  const [quantityEdits, setQuantityEdits] = useState<Record<number, string>>({});
   // CSV Import state (Bulk Manage → Add Items tab)
   const [csvError, setCsvError] = useState<string | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
@@ -129,9 +130,9 @@ export default function ItemsPage() {
   useEffect(() => {
     // Initialize quantity edit values from loaded items when opening modal or when items refresh
     if (!showBulkModal) return;
-    const next: Record<string, string> = {};
+    const next: Record<number, string> = {};
     for (const it of items) {
-      next[it.part_number] = String(it.quantity ?? 0);
+      next[it.id] = String(it.quantity ?? 0);
     }
     setQuantityEdits(next);
   }, [showBulkModal, items]);
@@ -267,7 +268,7 @@ export default function ItemsPage() {
                                       return it.quantity >= min && it.quantity <= max;
                                     });
                                   if (filtered.length === 0) return false;
-                                  return filtered.every((it) => selected[it.part_number]);
+                                  return filtered.every((it) => selected[it.id]);
                                 })()}
                                 onCheckedChange={(val) => {
                                   const isChecked = Boolean(val);
@@ -284,8 +285,8 @@ export default function ItemsPage() {
                                       return it.quantity >= min && it.quantity <= max;
                                     });
                                   setSelected((prev) => {
-                                    const next = { ...prev } as Record<string, boolean>;
-                                    filtered.forEach((it) => { next[it.part_number] = isChecked; });
+                                    const next = { ...prev } as Record<number, boolean>;
+                                    filtered.forEach((it) => { next[it.id] = isChecked; });
                                     return next;
                                   });
                                 }}
@@ -322,11 +323,11 @@ export default function ItemsPage() {
                               return it.quantity >= min && it.quantity <= max;
                             })
                             .map((it) => (
-                              <TableRow key={it.part_number}>
+                              <TableRow key={it.id}>
                                 <TableCell className="w-10">
                                   <Checkbox
-                                    checked={!!selected[it.part_number]}
-                                    onCheckedChange={(val) => setSelected((prev) => ({ ...prev, [it.part_number]: Boolean(val) }))}
+                                    checked={!!selected[it.id]}
+                                    onCheckedChange={(val) => setSelected((prev) => ({ ...prev, [it.id]: Boolean(val) }))}
                                   />
                                 </TableCell>
                                 <TableCell className="font-medium">{it.part_number}</TableCell>
@@ -340,10 +341,10 @@ export default function ItemsPage() {
                                     type="number"
                                     min={0}
                                     className="w-24 ml-auto"
-                                    value={quantityEdits[it.part_number] ?? String(it.quantity)}
+                                    value={quantityEdits[it.id] ?? String(it.quantity)}
                                     onChange={(e) => {
                                       const value = e.target.value;
-                                      setQuantityEdits((prev) => ({ ...prev, [it.part_number]: value }));
+                                      setQuantityEdits((prev) => ({ ...prev, [it.id]: value }));
                                     }}
                                   />
                                 </TableCell>
@@ -398,14 +399,15 @@ export default function ItemsPage() {
                                   .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                   .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
                                   .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                  .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
                                   .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                   .filter((it) => {
                                     const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
                                     const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
                                     return it.quantity >= min && it.quantity <= max;
                                   });
-                                const targets = filtered.filter((it) => selected[it.part_number]).length
-                                  ? filtered.filter((it) => selected[it.part_number])
+                                const targets = filtered.filter((it) => selected[it.id]).length
+                                  ? filtered.filter((it) => selected[it.id])
                                   : filtered;
                                 if (targets.length === 0) return;
                                 const supabase = await createClient();
@@ -419,11 +421,11 @@ export default function ItemsPage() {
                                 }
                                 if (Object.keys(updatePayload).length === 0) { setBulkError("Choose at least one field to set"); return; }
                                 setBulkBusy(true);
-                                const partNumbers = targets.map((t) => t.part_number);
+                                const itemIds = targets.map((t) => t.id);
                                 const { error: updError } = await supabase
                                   .from("items")
                                   .update(updatePayload)
-                                  .in("part_number", partNumbers);
+                                  .in("id", itemIds);
                                 if (updError) { setBulkError(updError.message || "Failed to apply changes"); setBulkBusy(false); toast.error(updError.message || "Failed to apply changes"); return; }
                                 await fetchItems();
                                 toast.success("Bulk field updates applied");
@@ -451,19 +453,21 @@ export default function ItemsPage() {
                                 .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
                                 .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
                                 .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
+                                .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
                                 .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
                                 .filter((it) => {
                                   const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
                                   const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
                                   return it.quantity >= min && it.quantity <= max;
                                 });
-                              const targets = filtered.filter((it) => selected[it.part_number]).length
-                                ? filtered.filter((it) => selected[it.part_number])
+                              const targets = filtered.filter((it) => selected[it.id]).length
+                                ? filtered.filter((it) => selected[it.id])
                                 : filtered;
                               const updates = targets
                                 .map((t) => ({
+                                  id: t.id,
                                   part_number: t.part_number,
-                                  newQtyStr: quantityEdits[t.part_number],
+                                  newQtyStr: quantityEdits[t.id],
                                   currentQty: t.quantity,
                                 }))
                                 .filter((u) => u.newQtyStr !== undefined && u.newQtyStr !== null && String(u.currentQty) !== String(u.newQtyStr));
@@ -480,7 +484,7 @@ export default function ItemsPage() {
                               const supabase = await createClient();
                               await Promise.all(
                                 updates.map((u) =>
-                                  supabase.from("items").update({ quantity: Number(u.newQtyStr) }).eq("part_number", u.part_number)
+                                  supabase.from("items").update({ quantity: Number(u.newQtyStr) }).eq("id", u.id)
                                 )
                               );
                               await fetchItems();

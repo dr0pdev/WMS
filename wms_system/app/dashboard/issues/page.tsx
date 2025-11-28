@@ -364,14 +364,48 @@ export default function IssuesPage() {
         // Find the item by part_number and project_code
         const { data: item, error: itemError } = await supabase
           .from("items")
-          .select("id, quantity")
+          .select("id, quantity, description, uom, item_group_id, item_location")
           .eq("part_number", line.part_number)
           .eq("project_code", line.project_code)
           .maybeSingle();
         
         if (itemError) throw itemError;
+        
         if (!item) {
-          console.warn(`Item not found for part_number: ${line.part_number}, project_code: ${line.project_code}`);
+          // Item doesn't exist - this shouldn't happen, but if it does, we need to create it
+          // First, try to get item details from another project or get default values
+          const { data: similarItem } = await supabase
+            .from("items")
+            .select("description, uom, item_group_id, item_location")
+            .eq("part_number", line.part_number)
+            .limit(1)
+            .maybeSingle();
+          
+          // Create the item with the returned quantity
+          const { error: createError } = await supabase
+            .from("items")
+            .insert({
+              part_number: line.part_number,
+              description: similarItem?.description || line.part_number,
+              uom: similarItem?.uom || "Nos",
+              quantity: toReturn,
+              project_code: line.project_code,
+              item_group_id: similarItem?.item_group_id || null,
+              item_location: similarItem?.item_location || null,
+            });
+          
+          if (createError) {
+            console.error(`Failed to create item for part_number: ${line.part_number}, project_code: ${line.project_code}`, createError);
+            throw new Error(`Failed to restore item ${line.part_number}: ${createError.message}`);
+          }
+          
+          // Update returned_quantity to match quantity (fully returned)
+          const { error: lineUpdateError } = await supabase
+            .from("temp_issues_lines")
+            .update({ returned_quantity: line.quantity })
+            .eq("temp_issue_line_id", line.temp_issue_line_id);
+          
+          if (lineUpdateError) throw lineUpdateError;
           continue;
         }
         
