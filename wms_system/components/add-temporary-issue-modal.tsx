@@ -512,7 +512,70 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                   const headerId = headerRows?.[0]?.temp_issue_id as number | undefined;
                   if (!headerId) throw new Error("Failed to create temporary issue header");
 
-                  // Create temporary issue lines
+                  // Decrement stock first before creating lines to avoid inconsistent state
+                  const stockUpdates: Array<{ itemId: number; part: string; requestedQty: number; originalQty: number }> = [];
+                  
+                  // First, validate and prepare all stock updates
+                  for (const [part, qtyStr] of entries) {
+                    const itemData = stockByPart[part];
+                    if (!itemData) {
+                      throw new Error(`Item data not found for part ${part}`);
+                    }
+                    
+                    // Refetch current stock to ensure we have the latest value
+                    const { data: currentItem, error: fetchErr } = await supabase
+                      .from("items")
+                      .select("quantity")
+                      .eq("id", itemData.id)
+                      .single();
+                    
+                    if (fetchErr) throw fetchErr;
+                    if (!currentItem) {
+                      throw new Error(`Item not found for part ${part}`);
+                    }
+                    
+                    const currentQty = currentItem.quantity ?? 0;
+                    const requestedQty = Number(qtyStr);
+                    
+                    // Double-check stock availability before decrementing
+                    if (currentQty < requestedQty) {
+                      throw new Error(`Insufficient stock for ${part}. Available ${currentQty}, requested ${requestedQty}. Stock may have changed.`);
+                    }
+                    
+                    stockUpdates.push({ 
+                      itemId: itemData.id, 
+                      part, 
+                      requestedQty,
+                      originalQty: currentQty 
+                    });
+                  }
+
+                  // Apply all stock decrements
+                  let stockUpdateIndex = 0;
+                  try {
+                    for (const update of stockUpdates) {
+                      const newQty = update.originalQty - update.requestedQty;
+                      const { error: updErr } = await supabase
+                        .from("items")
+                        .update({ quantity: newQty })
+                        .eq("id", update.itemId);
+                      
+                      if (updErr) throw updErr;
+                      stockUpdateIndex++;
+                    }
+                  } catch (stockErr) {
+                    // Rollback: restore stock for already decremented items
+                    for (let i = 0; i < stockUpdateIndex; i++) {
+                      const update = stockUpdates[i];
+                      await supabase
+                        .from("items")
+                        .update({ quantity: update.originalQty })
+                        .eq("id", update.itemId);
+                    }
+                    throw new Error(`Failed to update stock: ${stockErr instanceof Error ? stockErr.message : 'Unknown error'}`);
+                  }
+
+                  // Create temporary issue lines after stock is successfully decremented
                   const lineRows = entries.map(([part, qtyStr]) => ({
                     temp_issue_id: headerId,
                     part_number: part,
@@ -524,22 +587,20 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                   const { error: linesErr } = await supabase
                     .from("temp_issues_lines")
                     .insert(lineRows);
-                  if (linesErr) throw linesErr;
-
-                  // Decrement stock for each line
-                  for (const [part, qtyStr] of entries) {
-                    const itemData = stockByPart[part];
-                    if (!itemData) continue;
-                    
-                    const currentQty = itemData.quantity;
-                    const newQty = Math.max(0, currentQty - Number(qtyStr));
-                    
-                    const { error: updErr } = await supabase
-                      .from("items")
-                      .update({ quantity: newQty })
-                      .eq("id", itemData.id);
-                    
-                    if (updErr) throw updErr;
+                  if (linesErr) {
+                    // Rollback stock if lines insert fails
+                    for (const update of stockUpdates) {
+                      await supabase
+                        .from("items")
+                        .update({ quantity: update.originalQty })
+                        .eq("id", update.itemId);
+                    }
+                    // Also delete the header since lines failed
+                    await supabase
+                      .from("temp_issues_headers")
+                      .delete()
+                      .eq("temp_issue_id", headerId);
+                    throw new Error(`Failed to create issue lines: ${linesErr.message}`);
                   }
 
                   // Save serial selections for serialized items (if needed in future)
