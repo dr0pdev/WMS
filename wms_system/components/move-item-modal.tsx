@@ -117,6 +117,26 @@ export function MoveItemModal({
       setLoading(true);
       const supabase = await createClient();
 
+      // Get project names for receipt/issue notes
+      const [sourceProjectData, targetProjectData] = await Promise.all([
+        supabase
+          .from("projects")
+          .select("project_code, project_name")
+          .eq("project_code", Number(currentProjectCode))
+          .single(),
+        supabase
+          .from("projects")
+          .select("project_code, project_name")
+          .eq("project_code", Number(targetProjectCode))
+          .single(),
+      ]);
+
+      if (sourceProjectData.error) throw sourceProjectData.error;
+      if (targetProjectData.error) throw targetProjectData.error;
+
+      const sourceProjectName = sourceProjectData.data?.project_name || currentProjectCode;
+      const targetProjectName = targetProjectData.data?.project_name || targetProjectCode;
+
       // Get the current item ID in source project
       const { data: sourceItem, error: sourceError } = await supabase
         .from("items")
@@ -126,6 +146,9 @@ export function MoveItemModal({
         .single();
 
       if (sourceError) throw sourceError;
+
+      let targetItemId: number;
+      let sourceItemId: number = sourceItem.id;
 
       if (quantityToMove === item.quantity) {
         // Moving all quantity - check if item already exists in target project
@@ -155,6 +178,8 @@ export function MoveItemModal({
             .eq("id", sourceItem.id);
 
           if (updateSourceError) throw updateSourceError;
+
+          targetItemId = existingTargetItem.id;
         } else {
           // No item in target - just update project_code
           const { error } = await supabase
@@ -163,6 +188,8 @@ export function MoveItemModal({
             .eq("id", sourceItem.id);
 
           if (error) throw error;
+
+          targetItemId = sourceItem.id;
         }
       } else {
         // Moving partial quantity - need to split
@@ -192,9 +219,11 @@ export function MoveItemModal({
             .eq("id", targetItem.id);
 
           if (updateTargetError) throw updateTargetError;
+
+          targetItemId = targetItem.id;
         } else {
           // Create new item in target project
-          const { error: insertError } = await supabase
+          const { data: newTargetItem, error: insertError } = await supabase
             .from("items")
             .insert({
               part_number: item.part_number,
@@ -204,13 +233,70 @@ export function MoveItemModal({
               item_group_id: sourceItem.item_group_id,
               project_code: Number(targetProjectCode),
               item_location: sourceItem.item_location,
-            });
+            })
+            .select("id")
+            .single();
 
           if (insertError) throw insertError;
+          if (!newTargetItem) throw new Error("Failed to create target item");
+
+          targetItemId = newTargetItem.id;
         }
       }
 
-      toast.success(`${quantityToMove} unit(s) of ${item.part_number} moved successfully`);
+      // Now create receipt and issue records for the transfer
+      // 1. Create receipt header for destination project (receiving the item)
+      const { data: receiptHeader, error: receiptHeaderError } = await supabase
+        .from("receipt_headers")
+        .insert({
+          project_code: Number(targetProjectCode),
+          po_type: "TRANSFER",
+          notes: `Transfer from Project ${currentProjectCode} (${sourceProjectName})`,
+        })
+        .select("receipt_id")
+        .single();
+
+      if (receiptHeaderError) throw receiptHeaderError;
+      if (!receiptHeader) throw new Error("Failed to create receipt header");
+
+      // 2. Create receipt line for destination project
+      const { error: receiptLineError } = await supabase
+        .from("receipt_lines")
+        .insert({
+          receipt_id: receiptHeader.receipt_id,
+          item_id: targetItemId,
+          quantity: quantityToMove,
+        });
+
+      if (receiptLineError) throw receiptLineError;
+
+      // 3. Create issue header for source project (issuing the item out)
+      const today = new Date().toISOString().slice(0, 10);
+      const { data: issueHeader, error: issueHeaderError } = await supabase
+        .from("issues_headers")
+        .insert({
+          project_code: Number(currentProjectCode),
+          issue_date: today,
+          notes: `Transfer to Project ${targetProjectCode} (${targetProjectName})`,
+        })
+        .select("issue_id")
+        .single();
+
+      if (issueHeaderError) throw issueHeaderError;
+      if (!issueHeader) throw new Error("Failed to create issue header");
+
+      // 4. Create issue line for source project
+      const { error: issueLineError } = await supabase
+        .from("issues_lines")
+        .insert({
+          issue_id: issueHeader.issue_id,
+          item_id: sourceItemId,
+          quantity: quantityToMove,
+        });
+
+      if (issueLineError) throw issueLineError;
+
+      toast.success(`${quantityToMove} unit(s) of ${item.part_number} moved successfully. Receipt #${receiptHeader.receipt_id} and Issue #${issueHeader.issue_id} created.`);
       onItemMoved();
       onClose();
       setTargetProjectCode("");
