@@ -74,31 +74,49 @@ export default function ItemsPage() {
       setError(null);
       const supabase = await createClient();
       
-      const { data, error } = await supabase
-        .from("items")
-        .select(`
-          id,
-          part_number,
-          description,
-          uom,
-          quantity,
-          project_code,
-          item_group_id,
-          item_location,
-          item_groups!item_group_id (
-            name
-          ),
-          projects!project_code (
-            project_name
-          )
-        `)
-        .order("part_number", { ascending: true });
+      // Fetch all items by paginating through results (Supabase default limit is 1000)
+      const allItems: Item[] = [];
+      let from = 0;
+      const pageSize = 1000;
+      let hasMore = true;
 
-      if (error) {
-        throw error;
+      while (hasMore) {
+        const { data, error } = await supabase
+          .from("items")
+          .select(`
+            id,
+            part_number,
+            description,
+            uom,
+            quantity,
+            project_code,
+            item_group_id,
+            item_location,
+            item_groups!item_group_id (
+              name
+            ),
+            projects!project_code (
+              project_name
+            )
+          `)
+          .order("part_number", { ascending: true })
+          .range(from, from + pageSize - 1); // range is inclusive on both ends
+
+        if (error) {
+          throw error;
+        }
+
+        if (data && data.length > 0) {
+          allItems.push(...(data as unknown as Item[]));
+          // If we got fewer than pageSize items, we've reached the end
+          hasMore = data.length === pageSize;
+          from += pageSize;
+        } else {
+          hasMore = false;
+        }
       }
 
-      setItems((data || []) as unknown as Item[]);
+      setItems(allItems);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load items");
     } finally {
