@@ -14,7 +14,7 @@ type SearchResult = {
 };
 
 type ItemSearchBarProps = {
-  onItemSelect: (itemId: number) => void;
+  onItemSelect: (partNumber: string) => void;
 };
 
 export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
@@ -78,12 +78,12 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
       setSearchError(null);
       const supabase = await createClient();
 
-      // Search for items by part number (case-insensitive, exact match preferred)
+      // Search for items by part number (case-insensitive)
       const { data, error } = await supabase
         .from("items")
         .select("id, part_number, description, project_code")
         .ilike("part_number", `%${partNumber.trim()}%`)
-        .limit(10);
+        .limit(100);
 
       if (error) {
         setSearchError(error.message || "Failed to search");
@@ -97,14 +97,27 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
         return;
       }
 
-      // If exactly one result, open modal directly
-      if (data.length === 1) {
-        onItemSelect(data[0].id);
+      // Group by part_number to show single aggregated result per part number
+      const groupedByPartNumber = new Map<string, SearchResult[]>();
+      for (const item of data) {
+        const partNum = item.part_number;
+        if (!groupedByPartNumber.has(partNum)) {
+          groupedByPartNumber.set(partNum, []);
+        }
+        groupedByPartNumber.get(partNum)!.push(item as SearchResult);
+      }
+
+      // Convert to array of unique part numbers (use first item from each group)
+      const uniqueResults: SearchResult[] = Array.from(groupedByPartNumber.values()).map(group => group[0]);
+
+      // If exactly one unique part number, open modal directly
+      if (uniqueResults.length === 1) {
+        onItemSelect(uniqueResults[0].part_number);
         setSearchQuery("");
         setShowResults(false);
       } else {
-        // Multiple results - show dropdown
-        setSearchResults(data as SearchResult[]);
+        // Multiple unique part numbers - show dropdown
+        setSearchResults(uniqueResults);
         setShowResults(true);
       }
     } catch (err: unknown) {
@@ -115,8 +128,8 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
     }
   };
 
-  const handleSelectResult = (itemId: number) => {
-    onItemSelect(itemId);
+  const handleSelectResult = (partNumber: string) => {
+    onItemSelect(partNumber);
     setSearchQuery("");
     setShowResults(false);
     setSearchResults([]);
@@ -195,16 +208,11 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
                 <button
                   key={index}
                   className="w-full text-left px-4 py-3 hover:bg-muted transition-colors border-b last:border-b-0"
-                  onClick={() => handleSelectResult(result.id)}
+                  onClick={() => handleSelectResult(result.part_number)}
                 >
                   <div className="font-medium text-base">{result.part_number}</div>
                   <div className="text-sm text-muted-foreground mt-1">
                     {result.description}
-                    {result.project_code && (
-                      <span className="ml-2 text-xs bg-muted px-2 py-0.5 rounded">
-                        Project: {result.project_code}
-                      </span>
-                    )}
                   </div>
                 </button>
               ))}

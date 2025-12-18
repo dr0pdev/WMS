@@ -1,12 +1,24 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
-import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send, Pencil } from "lucide-react";
+import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send, Pencil, BarChart3 } from "lucide-react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Legend,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +30,152 @@ import { toast } from "sonner";
 import { MoveItemModal } from "@/components/move-item-modal";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import React from "react";
+
+// Memoized chart component for better performance
+const ProjectSummaryCharts = React.memo(({ summary }: { summary: ProjectSummary }) => {
+  const CHART_COLORS = React.useMemo(() => [
+    "#6366F1", "#22C55E", "#F59E0B", "#EF4444", "#06B6D4",
+    "#8B5CF6", "#10B981", "#F97316", "#84CC16", "#14B8A6",
+  ], []);
+
+  const barChartData = React.useMemo(() => 
+    summary.itemGroupStats.map((stat) => ({
+      name: stat.item_group_name.length > 15 
+        ? stat.item_group_name.substring(0, 15) + "..." 
+        : stat.item_group_name,
+      fullName: stat.item_group_name,
+      "In Inventory": stat.inInventory,
+      "Issued": stat.issued,
+    })),
+    [summary.itemGroupStats]
+  );
+
+  const pieChartData = React.useMemo(() => 
+    summary.itemGroupStats
+      .filter(stat => stat.inInventory > 0 || stat.issued > 0)
+      .map((stat) => ({
+        name: stat.item_group_name,
+        value: stat.inInventory + stat.issued,
+      })),
+    [summary.itemGroupStats]
+  );
+
+  const hasPieData = pieChartData.length > 0;
+
+  const tooltipLabelFormatter = React.useCallback((label: string) => {
+    const fullData = summary.itemGroupStats.find(
+      s => s.item_group_name.length > 15 
+        ? s.item_group_name.substring(0, 15) + "..." === label
+        : s.item_group_name === label
+    );
+    return fullData?.item_group_name || label;
+  }, [summary.itemGroupStats]);
+
+  return (
+    <div className="space-y-6">
+      {/* Charts Row */}
+      <div className="grid gap-6 md:grid-cols-2">
+        {/* Bar Chart */}
+        <div className="space-y-2">
+          <h4 className="text-sm font-medium">Items by Group (Inventory vs Issued)</h4>
+          <div className="rounded-md border p-4 bg-muted/30">
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={barChartData}>
+                <XAxis
+                  dataKey="name"
+                  angle={-45}
+                  textAnchor="end"
+                  height={100}
+                  tick={{ fontSize: 11 }}
+                />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip 
+                  formatter={(value: number, name: string) => [value, name]}
+                  labelFormatter={tooltipLabelFormatter}
+                />
+                <Legend />
+                <Bar dataKey="In Inventory" fill="#22C55E" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Issued" fill="#EF4444" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Pie Chart */}
+        {hasPieData && (
+          <div className="space-y-2">
+            <h4 className="text-sm font-medium">Total Distribution by Group</h4>
+            <div className="rounded-md border p-4 bg-muted/30">
+              <ResponsiveContainer width="100%" height={300}>
+                <PieChart>
+                  <Pie
+                    data={pieChartData}
+                    cx="50%"
+                    cy="50%"
+                    labelLine={false}
+                    label={({ name, percent }) => 
+                      percent && percent > 0.05 ? `${name}: ${(percent * 100).toFixed(0)}%` : ""
+                    }
+                    outerRadius={100}
+                    fill="#8884d8"
+                    dataKey="value"
+                  >
+                    {pieChartData.map((entry, index) => (
+                      <Cell 
+                        key={`cell-${index}`} 
+                        fill={CHART_COLORS[index % CHART_COLORS.length]} 
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Summary Table */}
+      <div className="space-y-2">
+        <h4 className="text-sm font-medium">Detailed Breakdown</h4>
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Item Group</TableHead>
+                <TableHead className="text-right">In Inventory</TableHead>
+                <TableHead className="text-right">Issued</TableHead>
+                <TableHead className="text-right">Total</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {summary.itemGroupStats.map((stat, idx) => {
+                const total = stat.inInventory + stat.issued;
+                return (
+                  <TableRow key={idx}>
+                    <TableCell className="font-medium">{stat.item_group_name}</TableCell>
+                    <TableCell className="text-right font-medium text-green-700">
+                      {stat.inInventory.toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-right font-medium text-red-700">
+                      {stat.issued.toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-right font-semibold">
+                      {total.toLocaleString()}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+ProjectSummaryCharts.displayName = "ProjectSummaryCharts";
 
 type Project = {
   project_code: string;
@@ -62,6 +220,16 @@ type ProjectIssue = {
   } | null;
 };
 
+type ProjectSummary = {
+  project_code: string;
+  project_name: string;
+  itemGroupStats: Array<{
+    item_group_name: string;
+    inInventory: number;
+    issued: number;
+  }>;
+};
+
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -84,6 +252,15 @@ export default function ProjectsPage() {
   const [editProjectName, setEditProjectName] = useState("");
   const [editProjectBusy, setEditProjectBusy] = useState(false);
   const [editProjectError, setEditProjectError] = useState<string | null>(null);
+  const [selectedProjectSummary, setSelectedProjectSummary] = useState<ProjectSummary | null>(null);
+  const [summariesLoading, setSummariesLoading] = useState(false);
+  const [summaryCache, setSummaryCache] = useState<Map<string, ProjectSummary>>(new Map());
+  const summaryCacheRef = useRef<Map<string, ProjectSummary>>(new Map());
+  
+  // Keep ref in sync with state
+  useEffect(() => {
+    summaryCacheRef.current = summaryCache;
+  }, [summaryCache]);
 
   const fetchProjects = async () => {
     try {
@@ -285,32 +462,229 @@ export default function ProjectsPage() {
     fetchProjects();
   }, []);
 
-  const handleProjectSelect = (project: Project) => {
+  const fetchProjectSummary = useCallback(async (projectCode: string) => {
+    // Check cache first using ref to avoid dependency issues
+    const cached = summaryCacheRef.current.get(projectCode);
+    if (cached) {
+      setSelectedProjectSummary(cached);
+      return;
+    }
+
+    try {
+      setSummariesLoading(true);
+      const supabase = await createClient();
+
+      // Parallel fetch: project name, inventory, and issue headers
+      const [projectRes, inventoryRes, headersRes] = await Promise.all([
+        supabase
+          .from("projects")
+          .select("project_code, project_name")
+          .eq("project_code", projectCode)
+          .single(),
+        supabase
+          .from("items")
+          .select(`
+            quantity,
+            item_group_id,
+            item_groups:item_groups!item_group_id (
+              name
+            )
+          `)
+          .eq("project_code", projectCode),
+        supabase
+          .from("issues_headers")
+          .select("issue_id")
+          .eq("project_code", projectCode),
+      ]);
+
+      if (projectRes.error) throw projectRes.error;
+      if (!projectRes.data) {
+        setSelectedProjectSummary(null);
+        return;
+      }
+
+      if (inventoryRes.error) {
+        console.error(`Error fetching inventory for project ${projectCode}:`, inventoryRes.error);
+        setSelectedProjectSummary(null);
+        return;
+      }
+
+      if (headersRes.error) {
+        console.error(`Error fetching issue headers for project ${projectCode}:`, headersRes.error);
+        setSelectedProjectSummary(null);
+        return;
+      }
+
+      const projectData = projectRes.data;
+      const inventoryData = inventoryRes.data;
+      const issueHeaders = headersRes.data;
+      let issuedData: Array<{ item_group_id: number | null; quantity: number; item_groups?: { name: string } | null }> = [];
+
+      if (issueHeaders && issueHeaders.length > 0) {
+        const issueIds = issueHeaders.map(h => h.issue_id);
+        const { data: issuesLinesData, error: issuesError } = await supabase
+          .from("issues_lines")
+          .select(`
+            quantity,
+            item_id,
+            items:items!item_id (
+              item_group_id,
+              item_groups:item_groups!item_group_id (
+                name
+              )
+            )
+          `)
+          .in("issue_id", issueIds);
+
+        if (issuesError) {
+          console.error(`Error fetching issue lines for project ${projectCode}:`, issuesError);
+        } else {
+          issuedData = (issuesLinesData || []).map((line: any) => {
+            const item = Array.isArray(line.items) ? line.items[0] : line.items;
+            const itemGroup = Array.isArray(item?.item_groups) ? item.item_groups[0] : item?.item_groups;
+            return {
+              item_group_id: item?.item_group_id || null,
+              quantity: line.quantity || 0,
+              item_groups: itemGroup || null,
+            };
+          });
+        }
+      }
+
+      // Aggregate by item group
+      const groupMap = new Map<string, { inInventory: number; issued: number }>();
+
+      // Process inventory items
+      (inventoryData || []).forEach((item: any) => {
+        const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
+        const groupName = itemGroup?.name || "Uncategorized";
+        const existing = groupMap.get(groupName) || { inInventory: 0, issued: 0 };
+        groupMap.set(groupName, {
+          ...existing,
+          inInventory: existing.inInventory + (item.quantity || 0),
+        });
+      });
+
+      // Process issued items
+      issuedData.forEach((item: any) => {
+        const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
+        const groupName = itemGroup?.name || "Uncategorized";
+        const existing = groupMap.get(groupName) || { inInventory: 0, issued: 0 };
+        groupMap.set(groupName, {
+          ...existing,
+          issued: existing.issued + (item.quantity || 0),
+        });
+      });
+
+      const itemGroupStats = Array.from(groupMap.entries()).map(([name, stats]) => ({
+        item_group_name: name,
+        inInventory: stats.inInventory,
+        issued: stats.issued,
+      }));
+
+      const summary: ProjectSummary = {
+        project_code: projectCode,
+        project_name: projectData.project_name,
+        itemGroupStats,
+      };
+
+      // Cache the summary
+      setSummaryCache(prev => {
+        const newCache = new Map(prev);
+        newCache.set(projectCode, summary);
+        summaryCacheRef.current = newCache; // Update ref immediately
+        return newCache;
+      });
+      setSelectedProjectSummary(summary);
+    } catch (err: unknown) {
+      console.error("Error fetching project summary:", err);
+      setSelectedProjectSummary(null);
+    } finally {
+      setSummariesLoading(false);
+    }
+  }, []); // No dependencies - uses ref for cache access
+
+  useEffect(() => {
+    if (!selectedProject) {
+      setSelectedProjectSummary(null);
+      return;
+    }
+
+    // Check cache first
+    const cached = summaryCache.get(selectedProject.project_code);
+    if (cached) {
+      setSelectedProjectSummary(cached);
+    } else {
+      fetchProjectSummary(selectedProject.project_code);
+    }
+  }, [selectedProject?.project_code, summaryCache, fetchProjectSummary]);
+
+  useEffect(() => {
+    if (!selectedProject) {
+      setSelectedProjectSummary(null);
+      return;
+    }
+
+    // Check cache first
+    const cached = summaryCache.get(selectedProject.project_code);
+    if (cached) {
+      setSelectedProjectSummary(cached);
+    } else {
+      fetchProjectSummary(selectedProject.project_code);
+    }
+  }, [selectedProject?.project_code, summaryCache, fetchProjectSummary]);
+
+  useEffect(() => {
+    if (!selectedProject) {
+      setSelectedProjectSummary(null);
+      return;
+    }
+
+    // Check cache first
+    const cached = summaryCache.get(selectedProject.project_code);
+    if (cached) {
+      setSelectedProjectSummary(cached);
+    } else {
+      fetchProjectSummary(selectedProject.project_code);
+    }
+  }, [selectedProject?.project_code, summaryCache, fetchProjectSummary]);
+
+  const handleProjectSelect = useCallback((project: Project) => {
     setSelectedProject(project);
     fetchProjectItems(project.project_code);
     fetchProjectReceipts(project.project_code);
     fetchProjectIssues(project.project_code);
-  };
+    // Summary will be fetched via useEffect if not cached
+  }, []);
 
-  const handleMoveItem = (item: ProjectItem) => {
+  const handleMoveItem = useCallback((item: ProjectItem) => {
     setSelectedItemForMove(item);
     setMoveModalOpen(true);
-  };
+  }, []);
 
-  const handleItemMoved = () => {
+  const handleItemMoved = useCallback(() => {
     // Refresh the project items after an item is moved
     if (selectedProject) {
       fetchProjectItems(selectedProject.project_code);
+      // Invalidate cache for this project's summary
+      setSummaryCache(prev => {
+        const newCache = new Map(prev);
+        newCache.delete(selectedProject.project_code);
+        return newCache;
+      });
+      if (selectedProject) {
+        fetchProjectSummary(selectedProject.project_code);
+      }
     }
-  };
+  }, [selectedProject, fetchProjectSummary]);
 
-  const handleEditItem = (item: ProjectItem) => {
+  const handleEditItem = useCallback((item: ProjectItem) => {
     // TODO: Implement edit item functionality
     console.log("Edit item:", item);
     // This will open a modal or form to edit item details
-  };
+  }, []);
 
-  const handleCreateProject = async () => {
+  const handleCreateProject = useCallback(async () => {
     try {
       setCreateError(null);
       if (!newProjectName.trim()) {
@@ -341,9 +715,9 @@ export default function ProjectsPage() {
       toast.error(e instanceof Error ? e.message : "Unexpected error");
       setCreateBusy(false);
     }
-  };
+  }, [newProjectName, newProjectStatus]);
 
-  const handleToggleProjectStatus = async (project: Project) => {
+  const handleToggleProjectStatus = useCallback(async (project: Project) => {
     try {
       const nextStatus = project.project_status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
       const supabase = await createClient();
@@ -358,15 +732,19 @@ export default function ProjectsPage() {
       }
       await fetchProjects();
       // Update selected project if it is the one toggled
-      setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? { ...prev, project_status: nextStatus } : prev));
+      const updatedProject = { ...project, project_status: nextStatus };
+      setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? updatedProject : prev));
+      if (selectedProject && selectedProject.project_code === project.project_code) {
+        fetchProjectSummary(project.project_code);
+      }
       toast.success(`Project set ${nextStatus}`);
     } catch (e) {
       console.error("Unexpected error updating project status", e);
       toast.error("Unexpected error updating project status");
     }
-  };
+  }, [selectedProject]);
 
-  const handleToggleDefaultProject = async (project: Project) => {
+  const handleToggleDefaultProject = useCallback(async (project: Project) => {
     try {
       const supabase = await createClient();
       const newDefaultValue = !project.is_default;
@@ -399,29 +777,30 @@ export default function ProjectsPage() {
 
       await fetchProjects();
       // Update selected project if it is the one toggled
-      setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? { ...prev, is_default: newDefaultValue } : prev));
+      const updatedProject = { ...project, is_default: newDefaultValue };
+      setSelectedProject((prev) => (prev && prev.project_code === project.project_code ? updatedProject : prev));
       toast.success(newDefaultValue ? "Project set as default" : "Project unset as default");
     } catch (e) {
       console.error("Unexpected error updating default project", e);
       toast.error("Unexpected error updating default project");
     }
-  };
+  }, []);
 
-  const handleOpenEditProject = (project: Project) => {
+  const handleOpenEditProject = useCallback((project: Project) => {
     setEditingProject(project);
     setEditProjectName(project.project_name);
     setEditProjectError(null);
     setEditProjectModalOpen(true);
-  };
+  }, []);
 
-  const handleCloseEditProject = () => {
+  const handleCloseEditProject = useCallback(() => {
     setEditingProject(null);
     setEditProjectName("");
     setEditProjectError(null);
     setEditProjectModalOpen(false);
-  };
+  }, []);
 
-  const handleSaveProjectName = async () => {
+  const handleSaveProjectName = useCallback(async () => {
     if (!editingProject) return;
 
     try {
@@ -449,12 +828,21 @@ export default function ProjectsPage() {
 
       await fetchProjects();
       // Update selected project if it is the one being edited
+      const updatedProject = { ...editingProject, project_name: editProjectName.trim() };
       setSelectedProject((prev) => 
         prev && prev.project_code === editingProject.project_code 
-          ? { ...prev, project_name: editProjectName.trim() } 
+          ? updatedProject 
           : prev
       );
-      
+      if (selectedProject && selectedProject.project_code === editingProject.project_code) {
+        // Invalidate cache and refetch
+        setSummaryCache(prev => {
+          const newCache = new Map(prev);
+          newCache.delete(editingProject.project_code);
+          return newCache;
+        });
+        fetchProjectSummary(editingProject.project_code);
+      }
       toast.success("Project name updated successfully");
       handleCloseEditProject();
     } catch (e: unknown) {
@@ -463,14 +851,54 @@ export default function ProjectsPage() {
     } finally {
       setEditProjectBusy(false);
     }
-  };
+  }, [editingProject, editProjectName, selectedProject, fetchProjectSummary]);
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Projects</h1>
-        <p className="text-muted-foreground">Select a project to view its items</p>
+        <p className="text-muted-foreground">Manage projects and view project details</p>
       </div>
+
+      {/* Project Selector - Moved to Top */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Select Project</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="w-full justify-between">
+                {selectedProject ? (
+                  <span className="flex items-center gap-2">
+                    <Package className="h-4 w-4" />
+                    {selectedProject.project_name} ({selectedProject.project_code})
+                  </span>
+                ) : (
+                  "Choose a project to view details..."
+                )}
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-96">
+              {projects.map((project) => (
+                <DropdownMenuItem
+                  key={project.project_code}
+                  onClick={() => handleProjectSelect(project)}
+                  className="cursor-pointer"
+                >
+                  <div className="flex flex-col">
+                    <span className="font-medium">{project.project_name}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {project.project_code} • {project.project_status}
+                    </span>
+                  </div>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </CardContent>
+      </Card>
 
       {/* Project Management Tabs (global) */}
       <Card>
@@ -484,54 +912,136 @@ export default function ProjectsPage() {
               <TabsTrigger value="manage">Manage Projects</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="view" className="mt-6">
-              <div className="rounded-md border overflow-hidden">
-                <div className="max-h-[600px] overflow-y-auto">
-                  <Table>
-                    <TableHeader className="sticky top-0 bg-background z-10">
-                      <TableRow>
-                        <TableHead>Project Code</TableHead>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Default</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {projects.map((p) => (
-                        <TableRow key={p.project_code}>
-                          <TableCell className="font-medium">{p.project_code}</TableCell>
-                          <TableCell>{p.project_name}</TableCell>
-                          <TableCell>
-                            <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
-                              {p.project_status}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            {p.is_default ? (
-                              <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
-                                Default
-                              </span>
-                            ) : (
-                              <span className="text-sm text-muted-foreground">—</span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {!projects.length && (
+            <TabsContent value="view" className="mt-6 space-y-6">
+              {/* Project Summary - Shown when project is selected */}
+              {selectedProject && (
+                <Card>
+                  <CardHeader>
+                    <div className="flex items-center gap-2">
+                      <BarChart3 className="h-5 w-5" />
+                      <CardTitle>Project Summary: {selectedProject.project_name}</CardTitle>
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Overview of items by group for project {selectedProject.project_code}
+                    </p>
+                  </CardHeader>
+                  <CardContent>
+                    {summariesLoading ? (
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-sm text-muted-foreground">Loading project summary...</div>
+                      </div>
+                    ) : selectedProjectSummary ? (
+                      selectedProjectSummary.itemGroupStats.length === 0 ? (
+                        <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+                          No items found for this project.
+                        </div>
+                      ) : (
+                        <ProjectSummaryCharts summary={selectedProjectSummary} />
+                      )
+                    ) : (
+                      <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+                        Unable to load project summary.
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Projects List */}
+              <div>
+                <h3 className="text-lg font-semibold mb-4">All Projects</h3>
+                <div className="rounded-md border overflow-hidden">
+                  <div className="max-h-[600px] overflow-y-auto">
+                    <Table>
+                      <TableHeader className="sticky top-0 bg-background z-10">
                         <TableRow>
-                          <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
-                            No projects found.
-                          </TableCell>
+                          <TableHead>Project Code</TableHead>
+                          <TableHead>Name</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead>Default</TableHead>
                         </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {projects.map((p) => (
+                          <TableRow 
+                            key={p.project_code}
+                            className="cursor-pointer hover:bg-muted/50"
+                            onClick={() => handleProjectSelect(p)}
+                          >
+                            <TableCell className="font-medium">{p.project_code}</TableCell>
+                            <TableCell>{p.project_name}</TableCell>
+                            <TableCell>
+                              <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
+                                {p.project_status}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              {p.is_default ? (
+                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                                  Default
+                                </span>
+                              ) : (
+                                <span className="text-sm text-muted-foreground">—</span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                        {!projects.length && (
+                          <TableRow>
+                            <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
+                              No projects found.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
                 </div>
               </div>
             </TabsContent>
 
             <TabsContent value="manage" className="mt-6 space-y-6">
-              <div className="rounded-md border p-4 space-y-3">
+              {/* Project Summary Section - Only shown when project is selected */}
+              {selectedProject && (
+                <Card>
+                  <CardHeader>
+                    <div className="flex items-center gap-2">
+                      <BarChart3 className="h-5 w-5" />
+                      <CardTitle>Project Summary: {selectedProject.project_name}</CardTitle>
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Overview of items by group for project {selectedProject.project_code}
+                    </p>
+                  </CardHeader>
+                  <CardContent>
+                    {summariesLoading ? (
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-sm text-muted-foreground">Loading project summary...</div>
+                      </div>
+                    ) : selectedProjectSummary ? (
+                      selectedProjectSummary.itemGroupStats.length === 0 ? (
+                        <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+                          No items found for this project.
+                        </div>
+                      ) : (
+                        <ProjectSummaryCharts summary={selectedProjectSummary} />
+                      )
+                    ) : (
+                      <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+                        Unable to load project summary.
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Project Management Section */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-semibold">Project Management</h3>
+                </div>
+
+                <div className="rounded-md border p-4 space-y-3">
                 <div className="text-sm font-medium">Create New Project</div>
                 {createError && (
                   <div className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{createError}</div>
@@ -627,50 +1137,12 @@ export default function ProjectsPage() {
                   </Table>
                 </div>
               </div>
+              </div>
             </TabsContent>
           </Tabs>
         </CardContent>
       </Card>
 
-      {/* Project Selector */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Select Project</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="w-full justify-between">
-                {selectedProject ? (
-                  <span className="flex items-center gap-2">
-                    <Package className="h-4 w-4" />
-                    {selectedProject.project_name} ({selectedProject.project_code})
-                  </span>
-                ) : (
-                  "Choose a project..."
-                )}
-                <ChevronDown className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-96">
-              {projects.map((project) => (
-                <DropdownMenuItem
-                  key={project.project_code}
-                  onClick={() => handleProjectSelect(project)}
-                  className="cursor-pointer"
-                >
-                  <div className="flex flex-col">
-                    <span className="font-medium">{project.project_name}</span>
-                    <span className="text-sm text-muted-foreground">
-                      {project.project_code} • {project.project_status}
-                    </span>
-                  </div>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </CardContent>
-      </Card>
 
       {/* Project Data Tabs */}
       {selectedProject && (
