@@ -4,17 +4,17 @@ import { createContext, useContext, useState, ReactNode } from "react";
 import { ItemDetailModal } from "@/components/item-detail-modal";
 
 type ItemSearchContextType = {
-  openItemDetail: (itemId: number) => void;
+  openItemDetail: (partNumber: string) => void;
 };
 
 const ItemSearchContext = createContext<ItemSearchContextType | undefined>(undefined);
 
 export function ItemSearchProvider({ children }: { children: ReactNode }) {
-  const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
+  const [selectedPartNumber, setSelectedPartNumber] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
-  const openItemDetail = (itemId: number) => {
-    setSelectedItemId(itemId);
+  const openItemDetail = (partNumber: string) => {
+    setSelectedPartNumber(partNumber);
     setModalOpen(true);
   };
 
@@ -25,9 +25,9 @@ export function ItemSearchProvider({ children }: { children: ReactNode }) {
         open={modalOpen}
         onClose={() => {
           setModalOpen(false);
-          setSelectedItemId(null);
+          setSelectedPartNumber(null);
         }}
-        itemId={selectedItemId}
+        partNumber={selectedPartNumber}
       />
     </ItemSearchContext.Provider>
   );
