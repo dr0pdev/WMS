@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 
 type SearchResult = {
   id: number;
@@ -27,6 +28,9 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  
+  // Debounce search query to reduce API calls
+  const debouncedQuery = useDebounce(searchQuery, 300);
 
   // Calculate dropdown position and close results when clicking outside
   useEffect(() => {
@@ -66,7 +70,7 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
     };
   }, [showResults]);
 
-  const handleSearch = async (partNumber: string) => {
+  const handleSearch = useCallback(async (partNumber: string) => {
     if (!partNumber.trim()) {
       setSearchError("Please enter a part number");
       setShowResults(false);
@@ -126,17 +130,28 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
     } finally {
       setIsSearching(false);
     }
-  };
+  }, [onItemSelect]);
 
-  const handleSelectResult = (partNumber: string) => {
+  const handleSelectResult = useCallback((partNumber: string) => {
     onItemSelect(partNumber);
     setSearchQuery("");
     setShowResults(false);
     setSearchResults([]);
-  };
+  }, [onItemSelect]);
+
+  // Trigger search when debounced query changes
+  useEffect(() => {
+    if (debouncedQuery.trim()) {
+      handleSearch(debouncedQuery);
+    } else {
+      setSearchResults([]);
+      setShowResults(false);
+      setSearchError(null);
+    }
+  }, [debouncedQuery, handleSearch]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && !isSearching) {
+    if (e.key === "Enter" && !isSearching && searchQuery.trim()) {
       handleSearch(searchQuery);
     }
   };
@@ -144,6 +159,8 @@ export function ItemSearchBar({ onItemSelect }: ItemSearchBarProps) {
   const handleClear = () => {
     setSearchQuery("");
     setSearchError(null);
+    setSearchResults([]);
+    setShowResults(false);
     inputRef.current?.focus();
   };
 

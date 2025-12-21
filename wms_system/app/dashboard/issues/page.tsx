@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus } from "lucide-react";
@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 
 export default function IssuesPage() {
   const [addOpen, setAddOpen] = useState(false);
@@ -41,6 +42,11 @@ export default function IssuesPage() {
   const [searchDc, setSearchDc] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
   
+  // Debounce search inputs
+  const debouncedSearchOgp = useDebounce(searchOgp, 300);
+  const debouncedSearchDc = useDebounce(searchDc, 300);
+  const debouncedSearchProjectName = useDebounce(searchProjectName, 300);
+  
   // Temporary issues state
   const [tempIssues, setTempIssues] = useState<Array<{
     temp_issue_id: number;
@@ -55,6 +61,10 @@ export default function IssuesPage() {
   const [tempIssuesError, setTempIssuesError] = useState<string | null>(null);
   const [searchIssuedTo, setSearchIssuedTo] = useState("");
   const [searchStatus, setSearchStatus] = useState("");
+  
+  // Debounce temporary issue search inputs
+  const debouncedSearchIssuedTo = useDebounce(searchIssuedTo, 300);
+  const debouncedSearchStatus = useDebounce(searchStatus, 300);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,43 +172,43 @@ export default function IssuesPage() {
     return () => { cancelled = true; };
   }, [refreshKey]);
 
-  // Filter issues based on search criteria
+  // Filter issues based on search criteria (using debounced values)
   const filteredRows = useMemo(() => {
     return rows.filter((issue) => {
-      const ogpMatch = !searchOgp.trim() || 
-        (issue.ogp_number && issue.ogp_number.toLowerCase().includes(searchOgp.toLowerCase()));
+      const ogpMatch = !debouncedSearchOgp.trim() || 
+        (issue.ogp_number && issue.ogp_number.toLowerCase().includes(debouncedSearchOgp.toLowerCase()));
       
-      const dcMatch = !searchDc.trim() || 
-        (issue.dc_number && issue.dc_number.toLowerCase().includes(searchDc.toLowerCase()));
+      const dcMatch = !debouncedSearchDc.trim() || 
+        (issue.dc_number && issue.dc_number.toLowerCase().includes(debouncedSearchDc.toLowerCase()));
       
-      const projectMatch = !searchProjectName.trim() || 
-        (issue.project_name && issue.project_name.toLowerCase().includes(searchProjectName.toLowerCase())) ||
-        (issue.project_code && String(issue.project_code).toLowerCase().includes(searchProjectName.toLowerCase()));
+      const projectMatch = !debouncedSearchProjectName.trim() || 
+        (issue.project_name && issue.project_name.toLowerCase().includes(debouncedSearchProjectName.toLowerCase())) ||
+        (issue.project_code && String(issue.project_code).toLowerCase().includes(debouncedSearchProjectName.toLowerCase()));
       
       return ogpMatch && dcMatch && projectMatch;
     });
-  }, [rows, searchOgp, searchDc, searchProjectName]);
+  }, [rows, debouncedSearchOgp, debouncedSearchDc, debouncedSearchProjectName]);
 
-  // Filter temporary issues based on search criteria
+  // Filter temporary issues based on search criteria (using debounced values)
   const filteredTempIssues = useMemo(() => {
     return tempIssues.filter((issue) => {
-      const issuedToMatch = !searchIssuedTo.trim() || 
-        (issue.issued_to && issue.issued_to.toLowerCase().includes(searchIssuedTo.toLowerCase()));
+      const issuedToMatch = !debouncedSearchIssuedTo.trim() || 
+        (issue.issued_to && issue.issued_to.toLowerCase().includes(debouncedSearchIssuedTo.toLowerCase()));
       
-      const statusMatch = !searchStatus.trim() || 
-        (issue.status && issue.status.toLowerCase().includes(searchStatus.toLowerCase()));
+      const statusMatch = !debouncedSearchStatus.trim() || 
+        (issue.status && issue.status.toLowerCase().includes(debouncedSearchStatus.toLowerCase()));
       
       return issuedToMatch && statusMatch;
     });
-  }, [tempIssues, searchIssuedTo, searchStatus]);
+  }, [tempIssues, debouncedSearchIssuedTo, debouncedSearchStatus]);
 
-  const handlePrint = (issueId: number) => {
+  const handlePrint = useCallback((issueId: number) => {
     printIssue(issueId);
-  };
+  }, []);
 
-  const handlePrintTempIssue = (tempIssueId: number) => {
+  const handlePrintTempIssue = useCallback((tempIssueId: number) => {
     printTempIssue(tempIssueId);
-  };
+  }, []);
 
   const handleReverseIssue = async (issueId: number) => {
     if (!confirm("Are you sure you want to reverse this issue? This will increment item quantities and return serials to available pool. This cannot be undone.")) {

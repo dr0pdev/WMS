@@ -1,17 +1,25 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AddItemModal } from "@/components/add-item-modal";
+import dynamic from "next/dynamic";
 import { ItemsTable } from "@/components/items-table";
 import { createClient } from "@/lib/supabase/client";
 import { Package } from "lucide-react";
 import { toast } from "sonner";
+import { useDebounce } from "@/lib/hooks/useDebounce";
+import { parseCSVChunked } from "@/lib/utils/csvParser";
+
+// Code splitting: Lazy load heavy modals
+const AddItemModal = dynamic(() => import("@/components/add-item-modal").then(mod => ({ default: mod.AddItemModal })), {
+  loading: () => <div>Loading...</div>,
+  ssr: false
+});
 
 type Item = {
   id: number;
@@ -46,6 +54,14 @@ export default function ItemsPage() {
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [itemGroups, setItemGroups] = useState<{ item_group_id: number; name: string; is_default?: boolean | null }[]>([]);
   const [projects, setProjects] = useState<{ project_code: string; project_name: string }[]>([]);
+  
+  // Debounce filter inputs to reduce re-renders
+  const debouncedFilterPart = useDebounce(filterPart, 300);
+  const debouncedFilterDesc = useDebounce(filterDesc, 300);
+  const debouncedFilterGroup = useDebounce(filterGroup, 300);
+  const debouncedFilterProject = useDebounce(filterProject, 300);
+  const debouncedFilterLocation = useDebounce(filterLocation, 300);
+  const debouncedFilterUom = useDebounce(filterUom, 300);
   const [bulkUom, setBulkUom] = useState("");
   const [bulkProjectCode, setBulkProjectCode] = useState("");
   const [bulkItemGroupName, setBulkItemGroupName] = useState("");
@@ -67,21 +83,69 @@ export default function ItemsPage() {
   const [importBusy, setImportBusy] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importTotal, setImportTotal] = useState(0);
+  
+  // Server-side pagination state
+  const [currentPage, setCurrentPage] = useState(0);
+  const [pageSize] = useState(50); // Items per page
+  const [totalItems, setTotalItems] = useState(0);
+  const [fetchAllItems, setFetchAllItems] = useState(false); // Toggle for bulk operations
 
-  const fetchItems = async () => {
+  const fetchItems = useCallback(async (page: number = 0, size: number = pageSize, fetchAll: boolean = false) => {
     try {
       setLoading(true);
       setError(null);
       const supabase = await createClient();
       
-      // Fetch all items by paginating through results (Supabase default limit is 1000)
-      const allItems: Item[] = [];
-      let from = 0;
-      const pageSize = 1000;
-      let hasMore = true;
+      if (fetchAll) {
+        // Fetch all items for bulk operations (existing behavior)
+        const allItems: Item[] = [];
+        let from = 0;
+        const fullPageSize = 1000;
+        let hasMore = true;
 
-      while (hasMore) {
-        const { data, error } = await supabase
+        while (hasMore) {
+          const { data, error } = await supabase
+            .from("items")
+            .select(`
+              id,
+              part_number,
+              description,
+              uom,
+              quantity,
+              project_code,
+              item_group_id,
+              item_location,
+              item_groups!item_group_id (
+                name
+              ),
+              projects!project_code (
+                project_name
+              )
+            `, { count: 'exact' })
+            .order("part_number", { ascending: true })
+            .range(from, from + fullPageSize - 1);
+
+          if (error) {
+            throw error;
+          }
+
+          if (data && data.length > 0) {
+            allItems.push(...(data as unknown as Item[]));
+            hasMore = data.length === fullPageSize;
+            from += fullPageSize;
+          } else {
+            hasMore = false;
+          }
+        }
+
+        setItems(allItems);
+        setTotalItems(allItems.length);
+      } else {
+        // Server-side pagination: fetch only current page
+        const from = page * size;
+        const to = from + size - 1;
+        
+        const { data, error, count } = await supabase
           .from("items")
           .select(`
             id,
@@ -98,35 +162,42 @@ export default function ItemsPage() {
             projects!project_code (
               project_name
             )
-          `)
+          `, { count: 'exact' })
           .order("part_number", { ascending: true })
-          .range(from, from + pageSize - 1); // range is inclusive on both ends
+          .range(from, to);
 
         if (error) {
           throw error;
         }
 
-        if (data && data.length > 0) {
-          allItems.push(...(data as unknown as Item[]));
-          // If we got fewer than pageSize items, we've reached the end
-          hasMore = data.length === pageSize;
-          from += pageSize;
-        } else {
-          hasMore = false;
-        }
+        setItems((data as unknown as Item[]) || []);
+        setTotalItems(count ?? 0);
+        setCurrentPage(page);
       }
-
-      setItems(allItems);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load items");
     } finally {
       setLoading(false);
     }
-  };
+  }, [pageSize]);
 
   useEffect(() => {
-    fetchItems();
-  }, []);
+    fetchItems(0, pageSize, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Only run on mount
+  
+  // Fetch all items when bulk modal opens
+  useEffect(() => {
+    if (showBulkModal && !fetchAllItems) {
+      setFetchAllItems(true);
+      fetchItems(0, pageSize, true);
+    } else if (!showBulkModal && fetchAllItems) {
+      // Reset to paginated view when modal closes
+      setFetchAllItems(false);
+      fetchItems(0, pageSize, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showBulkModal]); // Only depend on showBulkModal
 
   useEffect(() => {
     if (!showBulkModal) return;
@@ -155,9 +226,43 @@ export default function ItemsPage() {
     setQuantityEdits(next);
   }, [showBulkModal, items]);
 
-  const handleItemAdded = () => {
+  const handleItemAdded = useCallback(() => {
     fetchItems();
-  };
+  }, []);
+
+  // Memoized filtered items with single-pass filtering (optimized)
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      const partMatch = !debouncedFilterPart || 
+        item.part_number.toLowerCase().includes(debouncedFilterPart.toLowerCase());
+      const descMatch = !debouncedFilterDesc || 
+        item.description.toLowerCase().includes(debouncedFilterDesc.toLowerCase());
+      const groupMatch = !debouncedFilterGroup || 
+        (item.item_groups?.name || "").toLowerCase().includes(debouncedFilterGroup.toLowerCase());
+      const projectMatch = !debouncedFilterProject || 
+        (item.project_code ? String(item.project_code).toLowerCase().includes(debouncedFilterProject.toLowerCase()) : debouncedFilterProject === "");
+      const locationMatch = !debouncedFilterLocation || 
+        (item.item_location || "").toLowerCase().includes(debouncedFilterLocation.toLowerCase());
+      const uomMatch = !debouncedFilterUom || 
+        item.uom.toLowerCase().includes(debouncedFilterUom.toLowerCase());
+      
+      const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
+      const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
+      const qtyMatch = item.quantity >= min && item.quantity <= max;
+      
+      return partMatch && descMatch && groupMatch && projectMatch && locationMatch && uomMatch && qtyMatch;
+    });
+  }, [
+    items, 
+    debouncedFilterPart, 
+    debouncedFilterDesc, 
+    debouncedFilterGroup, 
+    debouncedFilterProject, 
+    debouncedFilterLocation, 
+    debouncedFilterUom, 
+    filterQtyMin, 
+    filterQtyMax
+  ]);
 
   return (
     <div className="space-y-6">
@@ -187,7 +292,41 @@ export default function ItemsPage() {
               <p className="text-red-600">{error}</p>
             </div>
           ) : (
-            <ItemsTable data={items} loading={loading} onItemUpdated={fetchItems} />
+            <>
+              <ItemsTable 
+                data={items} 
+                loading={loading} 
+                onItemUpdated={() => fetchItems(currentPage, pageSize, fetchAllItems)} 
+              />
+              {!fetchAllItems && (
+                <div className="flex items-center justify-between mt-4">
+                  <div className="text-sm text-muted-foreground">
+                    Showing {items.length > 0 ? currentPage * pageSize + 1 : 0} - {Math.min((currentPage + 1) * pageSize, totalItems)} of {totalItems} items
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fetchItems(currentPage - 1, pageSize, false)}
+                      disabled={currentPage === 0 || loading}
+                    >
+                      Previous
+                    </Button>
+                    <span className="text-sm">
+                      Page {currentPage + 1} of {Math.ceil(totalItems / pageSize) || 1}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fetchItems(currentPage + 1, pageSize, false)}
+                      disabled={(currentPage + 1) * pageSize >= totalItems || loading}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </CardContent>
       </Card>
@@ -272,39 +411,12 @@ export default function ItemsPage() {
                           <TableRow>
                             <TableHead className="w-10">
                               <Checkbox
-                                checked={(() => {
-                                  const filtered = items
-                                    .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
-                                    .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
-                                    .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                    .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
-                                    .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
-                                    .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
-                                    .filter((it) => {
-                                      const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
-                                      const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
-                                      return it.quantity >= min && it.quantity <= max;
-                                    });
-                                  if (filtered.length === 0) return false;
-                                  return filtered.every((it) => selected[it.id]);
-                                })()}
+                                checked={filteredItems.length === 0 ? false : filteredItems.every((it) => selected[it.id])}
                                 onCheckedChange={(val) => {
                                   const isChecked = Boolean(val);
-                                  const filtered = items
-                                    .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
-                                    .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
-                                    .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                    .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
-                                    .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
-                                    .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
-                                    .filter((it) => {
-                                      const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
-                                      const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
-                                      return it.quantity >= min && it.quantity <= max;
-                                    });
                                   setSelected((prev) => {
                                     const next = { ...prev } as Record<number, boolean>;
-                                    filtered.forEach((it) => { next[it.id] = isChecked; });
+                                    filteredItems.forEach((it) => { next[it.id] = isChecked; });
                                     return next;
                                   });
                                 }}
@@ -320,27 +432,7 @@ export default function ItemsPage() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {items
-                            .filter((it) =>
-                              it.part_number.toLowerCase().includes(filterPart.toLowerCase())
-                            )
-                            .filter((it) =>
-                              it.description.toLowerCase().includes(filterDesc.toLowerCase())
-                            )
-                            .filter((it) =>
-                              (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase())
-                            )
-                            .filter((it) =>
-                              it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === ""
-                            )
-                            .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
-                            .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
-                            .filter((it) => {
-                              const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
-                              const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
-                              return it.quantity >= min && it.quantity <= max;
-                            })
-                            .map((it) => (
+                          {filteredItems.map((it) => (
                               <TableRow key={it.id}>
                                 <TableCell className="w-10">
                                   <Checkbox
@@ -550,51 +642,13 @@ export default function ItemsPage() {
                                     const file = e.target.files?.[0];
                                     if (!file) return;
                                     setCsvBusy(true);
-                                    const text = await file.text();
+                                    setImportProgress(0);
                                     toast.info("Parsing CSV...");
                                     
-                                    // Simple CSV parse
-                                    const rows: string[][] = [];
-                                    let cur = "";
-                                    let inQuotes = false;
-                                    let row: string[] = [];
-                                    
-                                    for (const ch of text) {
-                                      if (ch === '"') {
-                                        if (inQuotes && cur.endsWith('"')) {
-                                          cur = cur.slice(0, -1) + '"';
-                                        }
-                                        inQuotes = !inQuotes;
-                                        cur += '"';
-                                      } else if (ch === ',' && !inQuotes) {
-                                        row.push(cur);
-                                        cur = "";
-                                      } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
-                                        if (cur !== "" || row.length > 0) {
-                                          row.push(cur);
-                                          rows.push(row);
-                                          row = [];
-                                        }
-                                        cur = "";
-                                      } else {
-                                        cur += ch;
-                                      }
-                                    }
-                                    if (cur.length > 0 || row.length > 0) {
-                                      row.push(cur);
-                                      rows.push(row);
-                                    }
-
-                                    // Normalize: trim quotes and spaces
-                                    const normalized = rows
-                                      .map((r) => r.map((c) => {
-                                        let s = c.trim();
-                                        if (s.startsWith('"') && s.endsWith('"')) {
-                                          s = s.slice(1, -1).replace(/""/g, '"');
-                                        }
-                                        return s;
-                                      }))
-                                      .filter((r) => r.some((c) => c !== ""));
+                                    // Use chunked CSV parser to prevent UI blocking
+                                    const normalized = await parseCSVChunked(file, (progress) => {
+                                      setImportProgress(progress);
+                                    });
 
                                     if (normalized.length === 0) { 
                                       setCsvError("CSV appears to be empty"); 

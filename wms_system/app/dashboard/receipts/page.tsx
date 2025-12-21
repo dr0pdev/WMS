@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { AddReceiptModal } from "@/components/add-receipt-modal";
 import { printReceipt } from "@/components/receipt-print-modal";
 import { toast } from "sonner";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 
 type ReceiptHeaderRow = {
   receipt_id: number;
@@ -39,12 +40,17 @@ export default function ReceiptsPage() {
   const [searchIgp, setSearchIgp] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
   const [searchPoNumber, setSearchPoNumber] = useState("");
+  
+  // Debounce search inputs
+  const debouncedSearchIgp = useDebounce(searchIgp, 300);
+  const debouncedSearchProjectName = useDebounce(searchProjectName, 300);
+  const debouncedSearchPoNumber = useDebounce(searchPoNumber, 300);
 
-  const handlePrint = (receiptId: number) => {
+  const handlePrint = useCallback((receiptId: number) => {
     printReceipt(receiptId);
-  };
+  }, []);
 
-  const handleReverseReceipt = async (receiptId: number) => {
+  const handleReverseReceipt = useCallback(async (receiptId: number) => {
     if (!confirm("Are you sure you want to reverse this receipt? This will decrement item quantities and cannot be undone.")) {
       return;
     }
@@ -122,7 +128,7 @@ export default function ReceiptsPage() {
       console.error("Error reversing receipt:", error);
       toast.error(error instanceof Error ? error.message : "Failed to reverse receipt");
     }
-  };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -202,22 +208,22 @@ export default function ReceiptsPage() {
     return () => { cancelled = true; };
   }, [sortField, sortAsc]);
 
-  // Filter receipts based on search criteria
+  // Filter receipts based on search criteria (using debounced values)
   const filteredReceipts = useMemo(() => {
     return receipts.filter((receipt) => {
-      const igpMatch = !searchIgp.trim() || 
-        (receipt.igp_number && receipt.igp_number.toLowerCase().includes(searchIgp.toLowerCase()));
+      const igpMatch = !debouncedSearchIgp.trim() || 
+        (receipt.igp_number && receipt.igp_number.toLowerCase().includes(debouncedSearchIgp.toLowerCase()));
       
-      const projectMatch = !searchProjectName.trim() || 
-        (receipt.project_name && receipt.project_name.toLowerCase().includes(searchProjectName.toLowerCase())) ||
-        (receipt.project_code && String(receipt.project_code).toLowerCase().includes(searchProjectName.toLowerCase()));
+      const projectMatch = !debouncedSearchProjectName.trim() || 
+        (receipt.project_name && receipt.project_name.toLowerCase().includes(debouncedSearchProjectName.toLowerCase())) ||
+        (receipt.project_code && String(receipt.project_code).toLowerCase().includes(debouncedSearchProjectName.toLowerCase()));
       
-      const poMatch = !searchPoNumber.trim() || 
-        (receipt.po_number && receipt.po_number.toLowerCase().includes(searchPoNumber.toLowerCase()));
+      const poMatch = !debouncedSearchPoNumber.trim() || 
+        (receipt.po_number && receipt.po_number.toLowerCase().includes(debouncedSearchPoNumber.toLowerCase()));
       
       return igpMatch && projectMatch && poMatch;
     });
-  }, [receipts, searchIgp, searchProjectName, searchPoNumber]);
+  }, [receipts, debouncedSearchIgp, debouncedSearchProjectName, debouncedSearchPoNumber]);
 
   return (
     <div className="space-y-6">
