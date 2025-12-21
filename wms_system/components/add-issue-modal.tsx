@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SerialSelectionModal } from "@/components/serial-selection-modal";
 import { createClient } from "@/lib/supabase/client";
 
@@ -25,6 +26,7 @@ type ItemRow = {
   description: string | null;
   uom: string | null;
   quantity: number | null;
+  item_group_id: number | null;
   isSerialized?: boolean;
 };
 
@@ -39,8 +41,11 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   const [projectCode, setProjectCode] = useState("");
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<ItemRow[]>([]);
+  const [itemGroups, setItemGroups] = useState<Array<{ item_group_id: number; name: string }>>([]);
+  const [selectedItemGroupId, setSelectedItemGroupId] = useState<string>("all");
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [loadingItems, setLoadingItems] = useState(false);
+  const [loadingItemGroups, setLoadingItemGroups] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedLines, setSelectedLines] = useState<Record<string, string>>({});
   const [selectedSerials, setSelectedSerials] = useState<Record<string, number[]>>({});
@@ -62,6 +67,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
     setProjectCode("");
     setSearch("");
     setItems([]);
+    setSelectedItemGroupId("all");
     setSelectedLines({});
     setSelectedSerials({});
     setAvailableSerials({});
@@ -79,20 +85,34 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
     (async () => {
       try {
         setLoadingProjects(true);
+        setLoadingItemGroups(true);
         const supabase = await createClient();
-        const { data, error } = await supabase
-          .from("projects")
-          .select("project_code, project_name")
-          .order("project_code", { ascending: true });
-        if (error) throw error;
-        setProjects((data as Array<{ project_code: number; project_name: string | null }> || []).map(r => ({
+        
+        // Fetch projects and item groups in parallel
+        const [projectsRes, itemGroupsRes] = await Promise.all([
+          supabase
+            .from("projects")
+            .select("project_code, project_name")
+            .order("project_code", { ascending: true }),
+          supabase
+            .from("item_groups")
+            .select("item_group_id, name")
+            .order("name", { ascending: true })
+        ]);
+
+        if (projectsRes.error) throw projectsRes.error;
+        setProjects((projectsRes.data as Array<{ project_code: number; project_name: string | null }> || []).map(r => ({
           project_code: String(r.project_code),
           project_name: r.project_name ?? null,
         })));
+
+        if (itemGroupsRes.error) throw itemGroupsRes.error;
+        setItemGroups((itemGroupsRes.data as Array<{ item_group_id: number; name: string }> || []));
       } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : "Failed to load projects");
+        setError(e instanceof Error ? e.message : "Failed to load data");
       } finally {
         setLoadingProjects(false);
+        setLoadingItemGroups(false);
       }
     })();
   }, [open]);
@@ -121,19 +141,20 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
         const supabase = await createClient();
         const { data, error } = await supabase
           .from("items")
-          .select("part_number, description, uom, quantity, project_code")
+          .select("part_number, description, uom, quantity, project_code, item_group_id")
           .eq("project_code", Number(projectCode))
           .gt("quantity", 0)
           .order("part_number", { ascending: true });
         if (error) throw error;
         
-        const itemsData = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null; project_code: number | null }> || [])
+        const itemsData = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null; project_code: number | null; item_group_id: number | null }> || [])
           .filter(r => (r.quantity ?? 0) > 0)
           .map((r) => ({
             part_number: r.part_number,
             description: r.description ?? null,
             uom: r.uom ?? null,
             quantity: r.quantity ?? null,
+            item_group_id: r.item_group_id ?? null,
           }));
         
         // Check which items have serials
@@ -180,16 +201,29 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   // Reset pagination when filters change
   useEffect(() => {
     setPage(0);
-  }, [search, projectCode]);
+  }, [search, projectCode, selectedItemGroupId]);
 
   const filteredItems = useMemo(() => {
+    let filtered = items;
+    
+    // Filter by item group
+    if (selectedItemGroupId && selectedItemGroupId !== "all") {
+      filtered = filtered.filter(it => 
+        it.item_group_id !== null && String(it.item_group_id) === selectedItemGroupId
+      );
+    }
+    
+    // Filter by search query
     const q = search.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(it =>
-      it.part_number.toLowerCase().includes(q) ||
-      (it.description || "").toLowerCase().includes(q)
-    );
-  }, [items, search]);
+    if (q) {
+      filtered = filtered.filter(it =>
+        it.part_number.toLowerCase().includes(q) ||
+        (it.description || "").toLowerCase().includes(q)
+      );
+    }
+    
+    return filtered;
+  }, [items, search, selectedItemGroupId]);
 
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
@@ -234,27 +268,28 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-4xl">
-        <Card>
-          <CardHeader className="flex-row items-center justify-between">
-            <CardTitle>New Issue</CardTitle>
+      <div className="relative z-10 w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col">
+        <Card className="flex flex-col h-full">
+          <CardHeader className="flex-row items-center justify-between pb-3">
+            <CardTitle className="text-lg">New Issue</CardTitle>
             <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex-1 overflow-y-auto">
             {error && (
-              <div className="mb-3 rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</div>
+              <div className="mb-2 rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+            {/* Filters Row - Compact */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-3">
               <div className="space-y-1 relative project-dropdown-container">
-                <Label htmlFor="projectCode">Project Code</Label>
+                <Label htmlFor="projectCode" className="text-xs">Project Code</Label>
                 <div className="relative">
                   <Input
                     id="projectCode"
-                    className="h-9 w-full rounded-md border border-input bg-background px-3 pr-8 text-sm"
-                    placeholder="Search or select a project"
+                    className="h-8 w-full rounded-md border border-input bg-background px-2 pr-7 text-sm"
+                    placeholder="Search project"
                     value={projectDropdownOpen ? projectSearch : (selectedProject ? `${selectedProject.project_code}${selectedProject.project_name ? ` — ${selectedProject.project_name}` : ""}` : "")}
                     onChange={(e) => {
                       const value = e.target.value;
@@ -271,7 +306,6 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                       setProjectSearch("");
                     }}
                     onBlur={(e) => {
-                      // Delay closing to allow click events on dropdown items
                       const target = e.currentTarget;
                       setTimeout(() => {
                         if (target && !target.contains(document.activeElement)) {
@@ -294,10 +328,10 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                         setProjectSearch("");
                         setProjectDropdownOpen(false);
                       }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                       tabIndex={-1}
                     >
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                       </svg>
                     </button>
@@ -307,9 +341,9 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                       {filteredProjects.map(p => (
                         <div
                           key={p.project_code}
-                          className="px-4 py-2 hover:bg-accent cursor-pointer border-b last:border-b-0 text-sm"
+                          className="px-3 py-1.5 hover:bg-accent cursor-pointer border-b last:border-b-0 text-sm"
                           onMouseDown={(e) => {
-                            e.preventDefault(); // Prevent input blur before click
+                            e.preventDefault();
                           }}
                           onClick={() => {
                             setProjectCode(p.project_code);
@@ -326,7 +360,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                     </div>
                   )}
                   {projectDropdownOpen && filteredProjects.length === 0 && projectSearch && (
-                    <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg p-4 text-sm text-muted-foreground text-center">
+                    <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg p-3 text-sm text-muted-foreground text-center">
                       No projects found
                     </div>
                   )}
@@ -334,10 +368,32 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
               </div>
 
               <div className="space-y-1">
-                <Label htmlFor="search">Search Items</Label>
+                <Label htmlFor="itemGroup" className="text-xs">Item Group</Label>
+                <Select
+                  value={selectedItemGroupId}
+                  onValueChange={setSelectedItemGroupId}
+                  disabled={!projectCode || loadingItemGroups}
+                >
+                  <SelectTrigger id="itemGroup" className="h-8 text-sm">
+                    <SelectValue placeholder={loadingItemGroups ? "Loading..." : "All"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Item Groups</SelectItem>
+                    {itemGroups.map((group) => (
+                      <SelectItem key={group.item_group_id} value={String(group.item_group_id)}>
+                        {group.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="search" className="text-xs">Search Items</Label>
                 <Input
                   id="search"
-                  placeholder="Filter by part number or description"
+                  className="h-8 text-sm"
+                  placeholder="Part number or description"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   disabled={!projectCode}
@@ -345,57 +401,64 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-              <div className="space-y-1">
-                <Label htmlFor="ogpNumber">OGP Number</Label>
-                <Input
-                  id="ogpNumber"
-                  placeholder="Enter OGP number (optional)"
-                  value={ogpNumber}
-                  onChange={(e) => setOgpNumber(e.target.value)}
-                />
+            {/* Optional Fields - Collapsible */}
+            <details className="mb-2">
+              <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground mb-2">
+                Optional Fields (OGP, DC, SO, Notes)
+              </summary>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2">
+                <div className="space-y-1">
+                  <Label htmlFor="ogpNumber" className="text-xs">OGP</Label>
+                  <Input
+                    id="ogpNumber"
+                    className="h-8 text-sm"
+                    placeholder="OGP (optional)"
+                    value={ogpNumber}
+                    onChange={(e) => setOgpNumber(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="dcNumber" className="text-xs">DC</Label>
+                  <Input
+                    id="dcNumber"
+                    className="h-8 text-sm"
+                    placeholder="DC (optional)"
+                    value={dcNumber}
+                    onChange={(e) => setDcNumber(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="soNumber" className="text-xs">SO</Label>
+                  <Input
+                    id="soNumber"
+                    className="h-8 text-sm"
+                    placeholder="SO (optional)"
+                    value={soNumber}
+                    onChange={(e) => setSoNumber(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="notes" className="text-xs">Notes</Label>
+                  <Input
+                    id="notes"
+                    className="h-8 text-sm"
+                    placeholder="Notes (optional)"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                  />
+                </div>
               </div>
+            </details>
 
-              <div className="space-y-1">
-                <Label htmlFor="dcNumber">DC Number</Label>
-                <Input
-                  id="dcNumber"
-                  placeholder="Enter DC number (optional)"
-                  value={dcNumber}
-                  onChange={(e) => setDcNumber(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="soNumber">SO Number</Label>
-                <Input
-                  id="soNumber"
-                  placeholder="Enter SO number (optional)"
-                  value={soNumber}
-                  onChange={(e) => setSoNumber(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1 md:col-span-2">
-                <Label htmlFor="notes">Notes</Label>
-                <Input
-                  id="notes"
-                  placeholder="Enter notes (optional)"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="rounded-md border max-h-[400px] overflow-y-auto">
+            <div className="rounded-md border max-h-[300px] overflow-y-auto">
               <Table>
                 <TableHeader className="sticky top-0 bg-background z-10">
                   <TableRow>
-                    <TableHead className="w-[200px]">Part Number</TableHead>
-                    <TableHead>Description</TableHead>
-                    <TableHead className="w-[120px]">UOM</TableHead>
-                    <TableHead className="w-[120px] text-right">Qty</TableHead>
-                    <TableHead className="w-[140px]"></TableHead>
+                    <TableHead className="w-[150px] text-xs">Part Number</TableHead>
+                    <TableHead className="text-xs">Description</TableHead>
+                    <TableHead className="w-[80px] text-xs">UOM</TableHead>
+                    <TableHead className="w-[100px] text-right text-xs">Qty</TableHead>
+                    <TableHead className="w-[100px] text-xs"></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -417,53 +480,53 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                         <TableCell className="font-medium">{it.part_number}</TableCell>
                         <TableCell>{it.description || ""}</TableCell>
                         <TableCell>{it.uom || ""}</TableCell>
-                        <TableCell className="text-right">
-                          <Input
-                            type="number"
-                            min="0"
-                            className="h-8 w-24 text-right"
-                            value={selectedLines[it.part_number] ?? ""}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setSelectedLines(prev => {
-                                const next = { ...prev };
-                                if (v === "") {
-                                  delete next[it.part_number];
-                                  // Clear serials when quantity is cleared
-                                  setSelectedSerials(prevSerials => {
-                                    const nextSerials = { ...prevSerials };
-                                    delete nextSerials[it.part_number];
-                                    return nextSerials;
-                                  });
-                                } else {
-                                  next[it.part_number] = v;
-                                }
-                                return next;
-                              });
-                            }}
-                            placeholder="0"
-                          />
-                          <div className="mt-1 text-xs text-muted-foreground">Avail: {it.quantity ?? 0}</div>
-                          {it.isSerialized && selectedLines[it.part_number] && (
-                            <div className="mt-1">
+                        <TableCell className="text-right py-2">
+                          <div className="flex flex-col gap-1 items-end">
+                            <Input
+                              type="number"
+                              min="0"
+                              className="h-7 w-20 text-right text-sm"
+                              value={selectedLines[it.part_number] ?? ""}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setSelectedLines(prev => {
+                                  const next = { ...prev };
+                                  if (v === "") {
+                                    delete next[it.part_number];
+                                    setSelectedSerials(prevSerials => {
+                                      const nextSerials = { ...prevSerials };
+                                      delete nextSerials[it.part_number];
+                                      return nextSerials;
+                                    });
+                                  } else {
+                                    next[it.part_number] = v;
+                                  }
+                                  return next;
+                                });
+                              }}
+                              placeholder="0"
+                            />
+                            <div className="text-xs text-muted-foreground">Avail: {it.quantity ?? 0}</div>
+                            {it.isSerialized && selectedLines[it.part_number] && (
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="h-6 text-xs"
+                                className="h-6 text-xs px-2"
                                 onClick={() => {
                                   setCurrentPartForSerial(it.part_number);
                                   setSerialModalOpen(true);
                                 }}
                               >
-                                Select Serials ({selectedSerials[it.part_number]?.length || 0}/{selectedLines[it.part_number]})
+                                Serials ({selectedSerials[it.part_number]?.length || 0}/{selectedLines[it.part_number]})
                               </Button>
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right py-2">
                           <Button
                             variant={selectedLines[it.part_number] ? "default" : "outline"}
                             size="sm"
+                            className="h-7 text-xs"
                             onClick={() => {
                               setSelectedLines(prev => {
                                 const next = { ...prev };
@@ -492,19 +555,15 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
               </Table>
             </div>
 
-            <div className="mt-3 flex items-center justify-between">
+            <div className="mt-2 pt-2 border-t flex items-center justify-between gap-2">
               <div className="text-xs text-muted-foreground">
                 {totalItems > 0 ? `Showing ${startIndex + 1}-${endIndex} of ${totalItems}` : ""}
               </div>
               <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" disabled={!hasPrev} onClick={() => setPage(p => Math.max(0, p - 1))}>Previous</Button>
+                <Button variant="outline" size="sm" disabled={!hasPrev} onClick={() => setPage(p => Math.max(0, p - 1))}>Prev</Button>
                 <Button variant="outline" size="sm" disabled={!hasNext} onClick={() => setPage(p => (hasNext ? p + 1 : p))}>Next</Button>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-              <Button disabled={!canContinue} onClick={async () => {
+                <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
+                <Button size="sm" disabled={!canContinue} onClick={async () => {
                 try {
                   setError(null);
                   setBusy(true);
@@ -608,6 +667,7 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
                   setBusy(false);
                 }
               }}>Save Issue</Button>
+              </div>
             </div>
           </CardContent>
         </Card>

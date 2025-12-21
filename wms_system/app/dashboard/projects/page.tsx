@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
-import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send, Pencil, BarChart3 } from "lucide-react";
+import { ChevronDown, Package, MoreHorizontal, Move, Edit, Receipt, Send, Pencil, BarChart3, Eye } from "lucide-react";
 import {
   ResponsiveContainer,
   BarChart,
@@ -32,8 +32,144 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Label } from "@/components/ui/label";
 import React from "react";
 
+type ItemGroupItemsModalProps = {
+  open: boolean;
+  onClose: () => void;
+  projectCode: string;
+  projectName: string;
+  itemGroupName: string;
+  itemGroupId: number | null;
+};
+
+// Modal to view items in inventory for a specific item group
+const ItemGroupItemsModal = ({ open, onClose, projectCode, projectName, itemGroupName, itemGroupId }: ItemGroupItemsModalProps) => {
+  const [items, setItems] = useState<Array<{
+    part_number: string;
+    description: string | null;
+    uom: string | null;
+    quantity: number | null;
+    item_location: string | null;
+  }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setItems([]);
+      setError(null);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const supabase = await createClient();
+        
+        let query = supabase
+          .from("items")
+          .select("part_number, description, uom, quantity, item_location")
+          .eq("project_code", projectCode)
+          .gt("quantity", 0);
+        
+        // Handle null item_group_id (Uncategorized items)
+        if (itemGroupId === null) {
+          query = query.is("item_group_id", null);
+        } else {
+          query = query.eq("item_group_id", itemGroupId);
+        }
+        
+        const { data, error: fetchError } = await query.order("part_number", { ascending: true });
+
+        if (fetchError) throw fetchError;
+        
+        if (!cancelled) {
+          setItems((data || []).map((item: any) => ({
+            part_number: item.part_number,
+            description: item.description,
+            uom: item.uom,
+            quantity: item.quantity,
+            item_location: item.item_location,
+          })));
+        }
+      } catch (e: unknown) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "Failed to load items");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, projectCode, itemGroupId]);
+
+  if (!open) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            Items in Inventory - {itemGroupName}
+          </DialogTitle>
+          <p className="text-sm text-muted-foreground">
+            Project: {projectName} ({projectCode})
+          </p>
+        </DialogHeader>
+        
+        {error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </div>
+        ) : loading ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            Loading items...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+            No items found in inventory for this item group.
+          </div>
+        ) : (
+          <div className="rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Part Number</TableHead>
+                  <TableHead>Description</TableHead>
+                  <TableHead>UOM</TableHead>
+                  <TableHead className="text-right">Quantity</TableHead>
+                  <TableHead>Location</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => (
+                  <TableRow key={item.part_number}>
+                    <TableCell className="font-medium">{item.part_number}</TableCell>
+                    <TableCell>{item.description || "—"}</TableCell>
+                    <TableCell>{item.uom || "—"}</TableCell>
+                    <TableCell className="text-right font-medium">
+                      {item.quantity?.toLocaleString() || 0}
+                    </TableCell>
+                    <TableCell>{item.item_location || "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 // Memoized chart component for better performance
-const ProjectSummaryCharts = React.memo(({ summary }: { summary: ProjectSummary }) => {
+const ProjectSummaryCharts = React.memo(({ summary, onViewItems }: { summary: ProjectSummary; onViewItems: (itemGroupName: string, itemGroupId: number | null) => void }) => {
   const CHART_COLORS = React.useMemo(() => [
     "#6366F1", "#22C55E", "#F59E0B", "#EF4444", "#06B6D4",
     "#8B5CF6", "#10B981", "#F97316", "#84CC16", "#14B8A6",
@@ -147,6 +283,7 @@ const ProjectSummaryCharts = React.memo(({ summary }: { summary: ProjectSummary 
                 <TableHead className="text-right">In Inventory</TableHead>
                 <TableHead className="text-right">Issued</TableHead>
                 <TableHead className="text-right">Total</TableHead>
+                <TableHead className="w-[120px]">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -163,6 +300,19 @@ const ProjectSummaryCharts = React.memo(({ summary }: { summary: ProjectSummary 
                     </TableCell>
                     <TableCell className="text-right font-semibold">
                       {total.toLocaleString()}
+                    </TableCell>
+                    <TableCell>
+                      {stat.inInventory > 0 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onViewItems(stat.item_group_name, stat.item_group_id)}
+                          className="h-8"
+                        >
+                          <Eye className="h-3.5 w-3.5 mr-1" />
+                          View Items
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 );
@@ -225,6 +375,7 @@ type ProjectSummary = {
   project_name: string;
   itemGroupStats: Array<{
     item_group_name: string;
+    item_group_id: number | null;
     inInventory: number;
     issued: number;
   }>;
@@ -256,6 +407,9 @@ export default function ProjectsPage() {
   const [summariesLoading, setSummariesLoading] = useState(false);
   const [summaryCache, setSummaryCache] = useState<Map<string, ProjectSummary>>(new Map());
   const summaryCacheRef = useRef<Map<string, ProjectSummary>>(new Map());
+  const [itemGroupItemsModalOpen, setItemGroupItemsModalOpen] = useState(false);
+  const [selectedItemGroupName, setSelectedItemGroupName] = useState<string>("");
+  const [selectedItemGroupId, setSelectedItemGroupId] = useState<number | null>(null);
   
   // Keep ref in sync with state
   useEffect(() => {
@@ -552,16 +706,17 @@ export default function ProjectsPage() {
       }
 
       // Aggregate by item group
-      const groupMap = new Map<string, { inInventory: number; issued: number }>();
+      const groupMap = new Map<string, { item_group_id: number | null; inInventory: number; issued: number }>();
 
       // Process inventory items
       (inventoryData || []).forEach((item: any) => {
         const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
         const groupName = itemGroup?.name || "Uncategorized";
-        const existing = groupMap.get(groupName) || { inInventory: 0, issued: 0 };
+        const existing = groupMap.get(groupName) || { item_group_id: item.item_group_id || null, inInventory: 0, issued: 0 };
         groupMap.set(groupName, {
-          ...existing,
+          item_group_id: existing.item_group_id || item.item_group_id || null,
           inInventory: existing.inInventory + (item.quantity || 0),
+          issued: existing.issued,
         });
       });
 
@@ -569,15 +724,17 @@ export default function ProjectsPage() {
       issuedData.forEach((item: any) => {
         const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
         const groupName = itemGroup?.name || "Uncategorized";
-        const existing = groupMap.get(groupName) || { inInventory: 0, issued: 0 };
+        const existing = groupMap.get(groupName) || { item_group_id: item.item_group_id || null, inInventory: 0, issued: 0 };
         groupMap.set(groupName, {
-          ...existing,
+          item_group_id: existing.item_group_id || item.item_group_id || null,
+          inInventory: existing.inInventory,
           issued: existing.issued + (item.quantity || 0),
         });
       });
 
       const itemGroupStats = Array.from(groupMap.entries()).map(([name, stats]) => ({
         item_group_name: name,
+        item_group_id: stats.item_group_id,
         inInventory: stats.inInventory,
         issued: stats.issued,
       }));
@@ -936,7 +1093,14 @@ export default function ProjectsPage() {
                           No items found for this project.
                         </div>
                       ) : (
-                        <ProjectSummaryCharts summary={selectedProjectSummary} />
+                        <ProjectSummaryCharts 
+                          summary={selectedProjectSummary} 
+                          onViewItems={(itemGroupName, itemGroupId) => {
+                            setSelectedItemGroupName(itemGroupName);
+                            setSelectedItemGroupId(itemGroupId);
+                            setItemGroupItemsModalOpen(true);
+                          }}
+                        />
                       )
                     ) : (
                       <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
@@ -1024,7 +1188,14 @@ export default function ProjectsPage() {
                           No items found for this project.
                         </div>
                       ) : (
-                        <ProjectSummaryCharts summary={selectedProjectSummary} />
+                        <ProjectSummaryCharts 
+                          summary={selectedProjectSummary} 
+                          onViewItems={(itemGroupName, itemGroupId) => {
+                            setSelectedItemGroupName(itemGroupName);
+                            setSelectedItemGroupId(itemGroupId);
+                            setItemGroupItemsModalOpen(true);
+                          }}
+                        />
                       )
                     ) : (
                       <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
@@ -1414,6 +1585,19 @@ export default function ProjectsPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ItemGroupItemsModal
+        open={itemGroupItemsModalOpen}
+        onClose={() => {
+          setItemGroupItemsModalOpen(false);
+          setSelectedItemGroupName("");
+          setSelectedItemGroupId(null);
+        }}
+        projectCode={selectedProject?.project_code || ""}
+        projectName={selectedProject?.project_name || ""}
+        itemGroupName={selectedItemGroupName}
+        itemGroupId={selectedItemGroupId}
+      />
 
     </div>
   );

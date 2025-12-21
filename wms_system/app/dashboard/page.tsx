@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Package, Truck, FileText, FolderKanban, Plus, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { AddItemModal } from "@/components/add-item-modal";
+import dynamic from "next/dynamic";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -19,6 +19,12 @@ import {
   Pie,
   Cell,
 } from "recharts";
+
+// Code splitting: Lazy load heavy modals
+const AddItemModal = dynamic(() => import("@/components/add-item-modal").then(mod => ({ default: mod.AddItemModal })), {
+  loading: () => <div>Loading...</div>,
+  ssr: false
+});
 
 const CHART_COLORS = [
   "#6366F1", "#22C55E", "#F59E0B", "#EF4444", "#06B6D4",
@@ -102,11 +108,11 @@ export default function DashboardPage() {
   const [, setTopMovers] = useState<Array<{ part_number: string; movement: number }>>([]);
   const [stockByGroup, setStockByGroup] = useState<Array<{ name: string; value: number; total?: number }>>([]);
 
-  const refreshCounts = () => {
+  const refreshCounts = useCallback(() => {
     // Reset the groups loaded state to force reload
     setLoadingCounts(true);
     setCountsError(null);
-  };
+  }, []);
 
   useEffect(() => {
     let isCancelled = false;
