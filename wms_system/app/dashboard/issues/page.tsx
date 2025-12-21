@@ -80,7 +80,7 @@ export default function IssuesPage() {
               project_name
             )
           `)
-          .order("issue_date", { ascending: false });
+          .order("issue_id", { ascending: false });
         
         if (error) {
           console.error("IssuesHeaders query error:", error);
