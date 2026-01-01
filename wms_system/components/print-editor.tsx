@@ -127,6 +127,7 @@ type IssueData = {
     dc_number: string | null;
     so_number: string | null;
     notes: string | null;
+    reference_number?: string | null;
     projects?: { project_name: string } | null;
   };
   lines: Array<{
@@ -1207,9 +1208,23 @@ function IssueEditor({ data, onChange }: { data: IssueData; onChange: (data: Iss
   
   const [hasSerialsEnabled, setHasSerialsEnabled] = useState<Record<number, boolean>>(initialSerialsEnabled);
   
+  // Set default reference number when dc_number changes (only if reference_number is not set)
+  useEffect(() => {
+    if (data.header.dc_number && !data.header.reference_number) {
+      onChange({
+        ...data,
+        header: {
+          ...data.header,
+          reference_number: `CNS-${data.header.dc_number}`
+        }
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.header.dc_number]);
+  
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-3 gap-4">
         <div>
           <Label>Issue ID</Label>
           <Input
@@ -1237,7 +1252,20 @@ function IssueEditor({ data, onChange }: { data: IssueData; onChange: (data: Iss
           <Label>DC Number</Label>
           <Input
             value={data.header.dc_number || ""}
-            onChange={(e) => onChange({ ...data, header: { ...data.header, dc_number: e.target.value || null } })}
+            onChange={(e) => {
+              const newDcNumber = e.target.value || null;
+              onChange({
+                ...data,
+                header: {
+                  ...data.header,
+                  dc_number: newDcNumber,
+                  // Auto-update reference number if it matches the pattern
+                  reference_number: newDcNumber && !data.header.reference_number
+                    ? `CNS-${newDcNumber}`
+                    : data.header.reference_number
+                }
+              });
+            }}
           />
         </div>
         <div>
@@ -1245,6 +1273,14 @@ function IssueEditor({ data, onChange }: { data: IssueData; onChange: (data: Iss
           <Input
             value={data.header.so_number || ""}
             onChange={(e) => onChange({ ...data, header: { ...data.header, so_number: e.target.value || null } })}
+          />
+        </div>
+        <div>
+          <Label>Reference Number</Label>
+          <Input
+            value={data.header.reference_number || (data.header.dc_number ? `CNS-${data.header.dc_number}` : "")}
+            onChange={(e) => onChange({ ...data, header: { ...data.header, reference_number: e.target.value || null } })}
+            placeholder={data.header.dc_number ? `CNS-${data.header.dc_number}` : "CNS-DCNUMBER"}
           />
         </div>
       </div>
@@ -1852,11 +1888,8 @@ function generateIssueHTML(data: IssueData): string {
           }
           .company-logo {
             margin-bottom: 5px;
-          }
-          .company-logo img {
-            max-height: 60px;
-            width: auto;
-            object-fit: contain;
+            height: 60px;
+            min-height: 60px;
           }
           .company-name-row {
             display: flex;
@@ -1907,7 +1940,7 @@ function generateIssueHTML(data: IssueData): string {
           }
           .challan-details {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(5, 1fr);
             gap: 15px;
             margin: 15px 0;
             padding: 10px 0;
@@ -1950,6 +1983,10 @@ function generateIssueHTML(data: IssueData): string {
           .noun { width: 200px; }
           .part-no { width: 120px; }
           .serial-no { width: 150px; }
+          .serial-list {
+            font-size: 12px;
+            line-height: 1.2;
+          }
           .uom { width: 60px; text-align: center; }
           .qty { width: 60px; text-align: center; }
           .signatures {
@@ -1985,7 +2022,7 @@ function generateIssueHTML(data: IssueData): string {
           <div class="header-top-row">
             <div class="company-info">
               <div class="company-logo">
-                <img src="/cns_logo.png" alt="CNS Logo" />
+                <!-- Space reserved for pre-printed logo -->
               </div>
               <div class="company-address">
                 70-A, XX Commercial Area, Phase III,<br>
@@ -2011,10 +2048,10 @@ function generateIssueHTML(data: IssueData): string {
         <div class="challan-details">
           <div>
             <label>Ref:-</label>
-            <span>CNS-${String(data.header.issue_id).padStart(9, '0')}</span>
+            <span>${data.header.reference_number || (data.header.dc_number ? `CNS-${data.header.dc_number}` : `CNS-${String(data.header.issue_id).padStart(9, '0')}`)}</span>
           </div>
           <div>
-            <label>PO#</label>
+            <label>SO#</label>
             <span>${data.header.so_number || '—'}</span>
           </div>
           <div>
@@ -2024,6 +2061,10 @@ function generateIssueHTML(data: IssueData): string {
           <div>
             <label>DC#</label>
             <span>${data.header.dc_number || '—'}</span>
+          </div>
+          <div>
+            <label>OGP#</label>
+            <span>${data.header.ogp_number || '—'}</span>
           </div>
         </div>
         
@@ -2051,15 +2092,8 @@ function generateIssueHTML(data: IssueData): string {
                 <td class="s-no">${index + 1}</td>
                 <td class="noun">${line.description || line.part_number}</td>
                 <td class="part-no">${line.part_number}</td>
-                <td class="serial-no">${line.serials && line.serials.length > 0 && line.serials.some(s => s.serial_number && s.serial_number.trim()) 
-                  ? (() => {
-                      const validSerials = line.serials.filter(s => s.serial_number && s.serial_number.trim());
-                      // If more than 3 serials, show "As per the attached list"
-                      if (validSerials.length > 3) {
-                        return 'As per the attached list';
-                      }
-                      return validSerials.map(serial => serial.serial_number).join(', ');
-                    })()
+                <td class="serial-no serial-list">${line.serials && line.serials.length > 0 && line.serials.some(s => s.serial_number && s.serial_number.trim()) 
+                  ? line.serials.filter(s => s.serial_number && s.serial_number.trim()).map(serial => serial.serial_number).join('<br>')
                   : '—'}</td>
                 <td class="uom">${line.uom || 'Nos'}</td>
                 <td class="qty">${line.quantity}</td>

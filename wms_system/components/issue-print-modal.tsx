@@ -248,11 +248,8 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           }
           .company-logo {
             margin-bottom: 5px;
-          }
-          .company-logo img {
-            max-height: 60px;
-            width: auto;
-            object-fit: contain;
+            height: 60px;
+            min-height: 60px;
           }
           .company-name-row {
             display: flex;
@@ -346,6 +343,10 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           .noun { width: 200px; }
           .part-no { width: 120px; }
           .serial-no { width: 150px; }
+          .serial-list {
+            font-size: 12px;
+            line-height: 1.2;
+          }
           .uom { width: 60px; text-align: center; }
           .qty { width: 60px; text-align: center; }
           .signatures {
@@ -381,7 +382,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           <div class="header-top-row">
             <div class="company-info">
               <div class="company-logo">
-                <img src="/cns_logo.png" alt="CNS Logo" />
+                <!-- Space reserved for pre-printed logo -->
               </div>
               <div class="company-address">
                 70-A, XX Commercial Area, Phase III,<br>
@@ -407,7 +408,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
         <div class="challan-details">
           <div>
             <label>Ref:-</label>
-            <span>CNS-${String(printContent.header.issue_id).padStart(9, '0')}</span>
+            <span>${printContent.header.dc_number ? `CNS-${printContent.header.dc_number}` : `CNS-${String(printContent.header.issue_id).padStart(9, '0')}`}</span>
           </div>
           <div>
             <label>PO#</label>
@@ -447,15 +448,8 @@ function generatePrintHTML(printContent: IssuePrintData): string {
                 <td class="s-no">${index + 1}</td>
                 <td class="noun">${line.description || line.part_number}</td>
                 <td class="part-no">${line.part_number}</td>
-                <td class="serial-no">${line.serials && line.serials.length > 0 && line.serials.some(s => s.serial_number && s.serial_number.trim()) 
-                  ? (() => {
-                      const validSerials = line.serials.filter(s => s.serial_number && s.serial_number.trim());
-                      // If more than 3 serials, show "As per the attached list"
-                      if (validSerials.length > 3) {
-                        return 'As per the attached list';
-                      }
-                      return validSerials.map(serial => serial.serial_number).join(', ');
-                    })()
+                <td class="serial-no serial-list">${line.serials && line.serials.length > 0 && line.serials.some(s => s.serial_number && s.serial_number.trim()) 
+                  ? line.serials.filter(s => s.serial_number && s.serial_number.trim()).map(serial => serial.serial_number).join('<br>')
                   : '—'}</td>
                 <td class="uom">${line.uom || 'Nos'}</td>
                 <td class="qty">${line.quantity}</td>
