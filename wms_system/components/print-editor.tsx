@@ -14,6 +14,85 @@ import { toast } from "sonner";
 type SupabaseClient = ReturnType<typeof createClient>;
 type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor";
 
+// Type guard helpers for Supabase responses
+function isArray<T>(value: T | T[] | null | undefined): value is T[] {
+  return Array.isArray(value);
+}
+
+function isSingle<T>(value: T | T[] | null | undefined): value is T {
+  return !isArray(value) && value !== null && value !== undefined;
+}
+
+function normalizeRelation<T>(value: T | T[] | null | undefined): T | null {
+  if (isArray(value)) {
+    return value.length > 0 ? value[0] : null;
+  }
+  return isSingle(value) ? value : null;
+}
+
+// Utility function for safe print window handling
+function openPrintWindow(html: string, onError: (error: string) => void): Window | null {
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) {
+    onError('Unable to open print tab - popup may be blocked');
+    return null;
+  }
+
+  try {
+    printWindow.document.write(html);
+    printWindow.document.close();
+    
+    // Single, reliable print trigger with cleanup
+    let printTriggered = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    
+    const triggerPrint = () => {
+      if (printTriggered || !printWindow || printWindow.closed) return;
+      printTriggered = true;
+      
+      // Clear any pending timeout
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      
+      try {
+        printWindow.focus();
+        printWindow.print();
+      } catch (error) {
+        console.error('Print error:', error);
+        onError('Failed to trigger print dialog');
+      }
+    };
+    
+    // Use onload as primary trigger, with fallback timeout
+    printWindow.onload = () => {
+      timeoutId = setTimeout(triggerPrint, 100);
+    };
+    
+    // Fallback timeout in case onload doesn't fire
+    timeoutId = setTimeout(triggerPrint, 1000);
+    
+    // Cleanup function - close window after print (optional, can be called manually)
+    const cleanup = () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+      // Note: We don't auto-close the window as user might want to review
+      // But we provide the cleanup function for manual use
+    };
+    
+    // Store cleanup on window for potential manual cleanup
+    (printWindow as any).__printCleanup = cleanup;
+    
+    return printWindow;
+  } catch (error) {
+    printWindow.close();
+    onError('Failed to write print content: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    return null;
+  }
+}
+
 type ReceiptData = {
   header: {
     receipt_id: number;
@@ -302,33 +381,22 @@ export function PrintEditor() {
     }));
 
     // Normalize header data - Supabase returns arrays for relations, we need single objects
-    type HeaderDataRaw = {
-      receipt_id: number;
-      created_at: string;
-      po_number: string | null;
-      po_type: string | null;
-      project_code: string | null;
-      vendor_id: string | null;
-      igp_number: string | null;
-      so_number: string | null;
-      notes: string | null;
-      projects?: { project_name: string } | { project_name: string }[] | null;
-      vendors?: { vendor_name: string } | { vendor_name: string }[] | null;
-    };
+    if (!headerData) {
+      throw new Error('Receipt header data is missing');
+    }
     
-    const rawHeader = headerData as unknown as HeaderDataRaw;
     const normalizedHeader: ReceiptData['header'] = {
-      receipt_id: rawHeader.receipt_id,
-      created_at: rawHeader.created_at,
-      po_number: rawHeader.po_number,
-      po_type: rawHeader.po_type,
-      project_code: rawHeader.project_code,
-      vendor_id: rawHeader.vendor_id,
-      igp_number: rawHeader.igp_number,
-      so_number: rawHeader.so_number,
-      notes: rawHeader.notes,
-      projects: Array.isArray(rawHeader.projects) ? rawHeader.projects[0] : rawHeader.projects,
-      vendors: Array.isArray(rawHeader.vendors) ? rawHeader.vendors[0] : rawHeader.vendors,
+      receipt_id: headerData.receipt_id,
+      created_at: headerData.created_at,
+      po_number: headerData.po_number ?? null,
+      po_type: headerData.po_type ?? null,
+      project_code: headerData.project_code ?? null,
+      vendor_id: headerData.vendor_id ?? null,
+      igp_number: headerData.igp_number ?? null,
+      so_number: headerData.so_number ?? null,
+      notes: headerData.notes ?? null,
+      projects: normalizeRelation(headerData.projects),
+      vendors: normalizeRelation(headerData.vendors),
     };
     
     setReceiptData({
@@ -372,19 +440,8 @@ export function PrintEditor() {
       .eq("issue_id", issueId)
       .order("issue_line_id", { ascending: true });
 
-    type IssueLineRaw = { 
-      issue_line_id: number; 
-      item_id: number; 
-      quantity: number; 
-      items?: { part_number: string; description: string; uom: string } | { part_number: string; description: string; uom: string }[] | null;
-    };
-    type SerialDataRaw = { 
-      issue_line_id: number; 
-      item_serials: { serial_id: number; serial_number: string } | { serial_id: number; serial_number: string }[] | null;
-    };
-    
-    const lineIds = ((linesData || []) as IssueLineRaw[]).map((l) => l.issue_line_id);
-    let serialsData: SerialDataRaw[] = [];
+    const lineIds = (linesData || []).map((l) => l?.issue_line_id).filter((id): id is number => id !== undefined);
+    let serialsData: Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } | { serial_id: number; serial_number: string }[] | null }> = [];
     
     if (lineIds.length > 0) {
       const { data: serials } = await supabase
@@ -398,7 +455,11 @@ export function PrintEditor() {
         `)
         .in("issue_line_id", lineIds);
       
-      serialsData = (serials || []) as SerialDataRaw[];
+      if (serials) {
+        serialsData = serials.filter((s) => 
+          s !== null && s !== undefined && typeof s === 'object' && 'issue_line_id' in s && typeof (s as any).issue_line_id === 'number'
+        ) as Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } | { serial_id: number; serial_number: string }[] | null }>;
+      }
     }
 
     const serialsByLineId: Record<number, Array<{ serial_id: number; serial_number: string }>> = {};
@@ -415,42 +476,34 @@ export function PrintEditor() {
       });
     });
 
-    const lines = ((linesData || []) as IssueLineRaw[]).map((line) => {
-      const items = Array.isArray(line.items) ? line.items[0] : line.items;
+    const lines = (linesData || []).map((line) => {
+      const items = normalizeRelation(line.items);
       return {
         issue_line_id: line.issue_line_id,
         item_id: line.item_id,
         part_number: items?.part_number || "",
         quantity: line.quantity,
-        description: items?.description || null,
-        uom: items?.uom || null,
+        description: items?.description ?? null,
+        uom: items?.uom ?? null,
         serials: serialsByLineId[line.issue_line_id] || [],
         igp_numbers: [] as string[]
       };
     });
 
     // Normalize header data - Supabase returns arrays for relations, we need single objects
-    type IssueHeaderDataRaw = {
-      issue_id: number;
-      issue_date: string;
-      project_code: string | null;
-      ogp_number: string | null;
-      dc_number: string | null;
-      so_number: string | null;
-      notes: string | null;
-      projects?: { project_name: string } | { project_name: string }[] | null;
-    };
+    if (!headerData) {
+      throw new Error('Issue header data is missing');
+    }
     
-    const rawIssueHeader = headerData as unknown as IssueHeaderDataRaw;
     const normalizedHeader: IssueData['header'] = {
-      issue_id: rawIssueHeader.issue_id,
-      issue_date: rawIssueHeader.issue_date,
-      project_code: rawIssueHeader.project_code,
-      ogp_number: rawIssueHeader.ogp_number,
-      dc_number: rawIssueHeader.dc_number,
-      so_number: rawIssueHeader.so_number,
-      notes: rawIssueHeader.notes,
-      projects: Array.isArray(rawIssueHeader.projects) ? rawIssueHeader.projects[0] : rawIssueHeader.projects,
+      issue_id: headerData.issue_id,
+      issue_date: headerData.issue_date,
+      project_code: headerData.project_code ?? null,
+      ogp_number: headerData.ogp_number ?? null,
+      dc_number: headerData.dc_number ?? null,
+      so_number: headerData.so_number ?? null,
+      notes: headerData.notes ?? null,
+      projects: normalizeRelation(headerData.projects),
     };
     
     setIssueData({
@@ -481,40 +534,44 @@ export function PrintEditor() {
       .eq("temp_issue_id", tempIssueId)
       .order("temp_issue_line_id", { ascending: true });
 
-    const projectCode = linesData && linesData.length > 0 ? linesData[0].project_code : null;
+    // Safe null check for project code
+    const firstLine = linesData && linesData.length > 0 ? linesData[0] : null;
+    const projectCode = firstLine?.project_code ?? null;
     let projectName: string | null = null;
     
-    if (projectCode) {
+    if (projectCode !== null && projectCode !== undefined) {
       const { data: projectData } = await supabase
         .from("projects")
         .select("project_name")
         .eq("project_code", projectCode)
         .maybeSingle();
-      projectName = projectData?.project_name || null;
+      projectName = projectData?.project_name ?? null;
     }
 
     type TempIssueLine = { temp_issue_line_id: number; part_number: string; project_code: number | null; quantity: number | null; returned_quantity: number | null };
     type TempItemData = { part_number: string; description: string | null; uom: string | null };
     
-    const partNumbers = Array.from(new Set(((linesData || []) as TempIssueLine[]).map((l) => l.part_number)));
+    const partNumbers = Array.from(new Set((linesData || []).map((l) => l.part_number).filter((pn): pn is string => !!pn)));
     const itemDetails: Record<string, { description: string | null; uom: string | null }> = {};
     
-    if (partNumbers.length > 0 && projectCode) {
+    if (partNumbers.length > 0 && projectCode !== null && projectCode !== undefined) {
       const { data: itemsData } = await supabase
         .from("items")
         .select("part_number, description, uom")
         .in("part_number", partNumbers)
         .eq("project_code", projectCode);
       
-      ((itemsData || []) as TempItemData[]).forEach((item) => {
-        itemDetails[item.part_number] = {
-          description: item.description,
-          uom: item.uom,
-        };
+      (itemsData || []).forEach((item) => {
+        if (item?.part_number) {
+          itemDetails[item.part_number] = {
+            description: item.description ?? null,
+            uom: item.uom ?? null,
+          };
+        }
       });
     }
 
-    const lines = ((linesData || []) as TempIssueLine[]).map((line) => ({
+    const lines = (linesData || []).map((line) => ({
       temp_issue_line_id: line.temp_issue_line_id,
       part_number: line.part_number,
       quantity: line.quantity ?? 0,
@@ -562,8 +619,12 @@ export function PrintEditor() {
 
     if (itemError) throw itemError;
 
-    const itemGroup = Array.isArray(itemData.item_groups) ? itemData.item_groups[0] : itemData.item_groups;
-    const project = Array.isArray(itemData.projects) ? itemData.projects[0] : itemData.projects;
+    if (!itemData) {
+      throw new Error('Item data is missing');
+    }
+    
+    const itemGroup = normalizeRelation(itemData.item_groups);
+    const project = normalizeRelation(itemData.projects);
 
     const { data: receiptData } = await supabase
       .from("receipt_lines")
@@ -582,34 +643,19 @@ export function PrintEditor() {
       .eq("item_id", itemId)
       .order("receipt_id", { ascending: false });
 
-    type ReceiptLineWithHeader = {
-      receipt_id: number;
-      quantity: number | null;
-      receipt_headers: {
-        created_at: string;
-        po_number: string | null;
-        igp_number: string | null;
-        vendors?: { vendor_name: string } | { vendor_name: string }[] | null;
-      } | {
-        created_at: string;
-        po_number: string | null;
-        igp_number: string | null;
-        vendors?: { vendor_name: string } | { vendor_name: string }[] | null;
-      }[] | null;
-    };
-    
-    const receipts = ((receiptData || []) as ReceiptLineWithHeader[]).map((r) => {
-      const header = Array.isArray(r.receipt_headers) ? r.receipt_headers[0] : r.receipt_headers;
-      const vendor = Array.isArray(header?.vendors) ? header.vendors[0] : header?.vendors;
+    const receipts = (receiptData || []).map((r) => {
+      if (!r) return null;
+      const header = normalizeRelation(r.receipt_headers);
+      const vendor = normalizeRelation(header?.vendors);
       return {
         receipt_id: r.receipt_id,
-        receipt_date: header?.created_at || "",
-        po_number: header?.po_number || null,
-        igp_number: header?.igp_number || null,
-        quantity: r.quantity || 0,
-        vendor_name: vendor?.vendor_name || null,
+        receipt_date: header?.created_at ?? "",
+        po_number: header?.po_number ?? null,
+        igp_number: header?.igp_number ?? null,
+        quantity: r.quantity ?? 0,
+        vendor_name: vendor?.vendor_name ?? null,
       };
-    });
+    }).filter((r): r is NonNullable<typeof r> => r !== null);
 
     const { data: issueData } = await supabase
       .from("issues_lines")
@@ -628,34 +674,19 @@ export function PrintEditor() {
       .eq("item_id", itemId)
       .order("issue_id", { ascending: false });
 
-    type IssueLineWithHeader = {
-      issue_id: number;
-      quantity: number | null;
-      issues_headers: {
-        issue_date: string;
-        ogp_number: string | null;
-        dc_number: string | null;
-        projects?: { project_name: string } | { project_name: string }[] | null;
-      } | {
-        issue_date: string;
-        ogp_number: string | null;
-        dc_number: string | null;
-        projects?: { project_name: string } | { project_name: string }[] | null;
-      }[] | null;
-    };
-    
-    const issues = ((issueData || []) as IssueLineWithHeader[]).map((i) => {
-      const header = Array.isArray(i.issues_headers) ? i.issues_headers[0] : i.issues_headers;
-      const project = Array.isArray(header?.projects) ? header.projects[0] : header?.projects;
+    const issues = (issueData || []).map((i) => {
+      if (!i) return null;
+      const header = normalizeRelation(i.issues_headers);
+      const project = normalizeRelation(header?.projects);
       return {
         issue_id: i.issue_id,
-        issue_date: header?.issue_date || "",
-        ogp_number: header?.ogp_number || null,
-        dc_number: header?.dc_number || null,
-        quantity: i.quantity || 0,
-        project_name: project?.project_name || null,
+        issue_date: header?.issue_date ?? "",
+        ogp_number: header?.ogp_number ?? null,
+        dc_number: header?.dc_number ?? null,
+        quantity: i.quantity ?? 0,
+        project_name: project?.project_name ?? null,
       };
-    });
+    }).filter((i): i is NonNullable<typeof i> => i !== null);
 
     setItemData({
       item: {
@@ -689,16 +720,16 @@ export function PrintEditor() {
       .eq("vendor_id", vendorId)
       .order("created_at", { ascending: false });
 
-    type ReceiptHeader = { receipt_id: number; igp_number: string | null; po_number: string | null };
-    type ReceiptLine = { receipt_line_id: number; receipt_id: number; item_id: number; quantity: number };
-    type Item = { id: number; part_number: string; description: string };
+    if (!vendorData) {
+      throw new Error('Vendor data is missing');
+    }
 
-    const receiptIds = ((receipts || []) as ReceiptHeader[]).map((r) => r.receipt_id);
+    const receiptIds = (receipts || []).map((r) => r?.receipt_id).filter((id): id is number => id !== undefined);
     const receiptIdToIgp: Record<number, string | null> = Object.fromEntries(
-      ((receipts || []) as ReceiptHeader[]).map((r) => [r.receipt_id, r.igp_number])
+      (receipts || []).map((r) => [r.receipt_id, r.igp_number ?? null])
     );
     const receiptIdToPo: Record<number, string | null> = Object.fromEntries(
-      ((receipts || []) as ReceiptHeader[]).map((r) => [r.receipt_id, r.po_number])
+      (receipts || []).map((r) => [r.receipt_id, r.po_number ?? null])
     );
 
     const { data: receiptLines } = await supabase
@@ -707,7 +738,7 @@ export function PrintEditor() {
       .in("receipt_id", receiptIds)
       .order("receipt_id", { ascending: false });
 
-    const itemIds = Array.from(new Set(((receiptLines || []) as ReceiptLine[]).map((rl) => rl.item_id)));
+    const itemIds = Array.from(new Set((receiptLines || []).map((rl) => rl?.item_id).filter((id): id is number => id !== undefined)));
     
     const { data: items } = await supabase
       .from("items")
@@ -715,20 +746,24 @@ export function PrintEditor() {
       .in("id", itemIds);
 
     const itemIdToData: Record<number, { part_number: string; description: string }> = Object.fromEntries(
-      ((items || []) as Item[]).map((item) => [item.id, { part_number: item.part_number, description: item.description }])
+      (items || []).map((item) => {
+        if (!item?.id || !item.part_number || !item.description) return null;
+        return [item.id, { part_number: item.part_number, description: item.description }];
+      }).filter((entry): entry is [number, { part_number: string; description: string }] => entry !== null)
     );
 
-    const vendorItems = ((receiptLines || []) as ReceiptLine[])
+    const vendorItems = (receiptLines || [])
       .map((rl) => {
+        if (!rl?.item_id) return null;
         const itemData = itemIdToData[rl.item_id];
         if (!itemData) return null;
         return {
           receipt_line_id: rl.receipt_line_id,
           part_number: itemData.part_number,
           description: itemData.description,
-          quantity: rl.quantity,
-          po_number: receiptIdToPo[rl.receipt_id] || null,
-          igp_number: receiptIdToIgp[rl.receipt_id] || null,
+          quantity: rl.quantity ?? 0,
+          po_number: receiptIdToPo[rl.receipt_id] ?? null,
+          igp_number: receiptIdToIgp[rl.receipt_id] ?? null,
         };
       })
       .filter((item): item is VendorData['items'][0] => item !== null);
@@ -762,116 +797,38 @@ export function PrintEditor() {
 
   // Wrapper functions that use custom data instead of fetching
   const printReceiptWithCustomData = (data: ReceiptData) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      throw new Error('Unable to open print tab - popup may be blocked');
-    }
-
     const printHTML = generateReceiptHTML(data);
-    printWindow.document.write(printHTML);
-    printWindow.document.close();
-    
-    let printTriggered = false;
-    const triggerPrint = () => {
-      if (printTriggered) return;
-      printTriggered = true;
-      printWindow.focus();
-      printWindow.print();
-    };
-    
-    printWindow.onload = () => setTimeout(triggerPrint, 100);
-    setTimeout(triggerPrint, 500);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
   };
 
   const printIssueWithCustomData = (data: IssueData) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Unable to open print tab - popup may be blocked');
-      return;
-    }
-
     const printHTML = generateIssueHTML(data);
-    printWindow.document.write(printHTML);
-    printWindow.document.close();
-    
-    let printTriggered = false;
-    const triggerPrint = () => {
-      if (printTriggered) return;
-      printTriggered = true;
-      printWindow.focus();
-      printWindow.print();
-    };
-    
-    printWindow.onload = () => setTimeout(triggerPrint, 100);
-    setTimeout(triggerPrint, 500);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
   };
 
   const printTempIssueWithCustomData = (data: TempIssueData) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Unable to open print tab - popup may be blocked');
-      return;
-    }
-
     const printHTML = generateTempIssueHTML(data);
-    printWindow.document.write(printHTML);
-    printWindow.document.close();
-    
-    let printTriggered = false;
-    const triggerPrint = () => {
-      if (printTriggered) return;
-      printTriggered = true;
-      printWindow.focus();
-      printWindow.print();
-    };
-    
-    printWindow.onload = () => setTimeout(triggerPrint, 100);
-    setTimeout(triggerPrint, 500);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
   };
 
   const printItemWithCustomData = (data: ItemData) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      throw new Error('Unable to open print tab - popup may be blocked');
-    }
-
     const printHTML = generateItemHTML(data);
-    printWindow.document.write(printHTML);
-    printWindow.document.close();
-    
-    let printTriggered = false;
-    const triggerPrint = () => {
-      if (printTriggered) return;
-      printTriggered = true;
-      printWindow.focus();
-      printWindow.print();
-    };
-    
-    printWindow.onload = () => setTimeout(triggerPrint, 100);
-    setTimeout(triggerPrint, 500);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
   };
 
   const printVendorWithCustomData = (data: VendorData) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Unable to open print tab - popup may be blocked');
-      return;
-    }
-
     const printHTML = generateVendorHTML(data);
-    printWindow.document.write(printHTML);
-    printWindow.document.close();
-    
-    let printTriggered = false;
-    const triggerPrint = () => {
-      if (printTriggered) return;
-      printTriggered = true;
-      printWindow.focus();
-      printWindow.print();
-    };
-    
-    printWindow.onload = () => setTimeout(triggerPrint, 100);
-    setTimeout(triggerPrint, 500);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
   };
 
   return (
@@ -1040,6 +997,15 @@ export function PrintEditor() {
 
 // Editor components for each document type
 function ReceiptEditor({ data, onChange }: { data: ReceiptData; onChange: (data: ReceiptData) => void }) {
+  // Auto-enable serials if any line has serials with values
+  const initialSerialsEnabled = data.lines.reduce((acc, line, idx) => {
+    const hasSerials = line.serials && line.serials.some(s => s.serial_number && s.serial_number.trim());
+    if (hasSerials) acc[idx] = true;
+    return acc;
+  }, {} as Record<number, boolean>);
+  
+  const [hasSerialsEnabled, setHasSerialsEnabled] = useState<Record<number, boolean>>(initialSerialsEnabled);
+  
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4">
@@ -1088,13 +1054,6 @@ function ReceiptEditor({ data, onChange }: { data: ReceiptData; onChange: (data:
           />
         </div>
         <div>
-          <Label>Project Code</Label>
-          <Input
-            value={data.header.project_code || ""}
-            onChange={(e) => onChange({ ...data, header: { ...data.header, project_code: e.target.value || null } })}
-          />
-        </div>
-        <div>
           <Label>Vendor ID</Label>
           <Input
             value={data.header.vendor_id || ""}
@@ -1112,48 +1071,126 @@ function ReceiptEditor({ data, onChange }: { data: ReceiptData; onChange: (data:
       </div>
       <div>
         <Label>Items</Label>
-        <div className="space-y-2 mt-2">
-          {data.lines.map((line, idx) => (
-            <div key={idx} className="border rounded p-3 grid grid-cols-4 gap-2">
-              <Input
-                placeholder="Part Number"
-                value={line.part_number}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, part_number: e.target.value };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-              <Input
-                placeholder="Description"
-                value={line.description || ""}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, description: e.target.value || null };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-              <Input
-                placeholder="Quantity"
-                type="number"
-                value={line.quantity}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, quantity: Number(e.target.value) };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-              <Input
-                placeholder="UOM"
-                value={line.uom || ""}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, uom: e.target.value || null };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-            </div>
-          ))}
+        <div className="space-y-4 mt-2">
+          {data.lines.map((line, idx) => {
+            // Ensure serials array matches quantity
+            const currentSerials = line.serials || [];
+            const quantity = line.quantity || 0;
+            const serialsArray = Array.from({ length: Math.max(quantity, currentSerials.length) }, (_, i) => 
+              currentSerials[i] || { serial_id: 0, serial_number: "" }
+            );
+            
+            return (
+              <div key={idx} className="border rounded p-4 space-y-3">
+                <div className="grid grid-cols-4 gap-2">
+                  <Input
+                    placeholder="Part Number"
+                    value={line.part_number}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      newLines[idx] = { ...line, part_number: e.target.value };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                  <Input
+                    placeholder="Description"
+                    value={line.description || ""}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      newLines[idx] = { ...line, description: e.target.value || null };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                  <Input
+                    placeholder="Quantity"
+                    type="number"
+                    min="0"
+                    value={line.quantity}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      const newQty = Math.max(0, Number(e.target.value) || 0);
+                      const currentSerials = line.serials || [];
+                      // Adjust serials array to match new quantity only if serials are enabled
+                      let newSerials = currentSerials;
+                      if (hasSerialsEnabled[idx]) {
+                        newSerials = currentSerials.slice(0, newQty);
+                        // Fill remaining slots with empty serials
+                        while (newSerials.length < newQty) {
+                          newSerials.push({ serial_id: 0, serial_number: "" });
+                        }
+                      }
+                      newLines[idx] = { ...line, quantity: newQty, serials: newSerials };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                  <Input
+                    placeholder="UOM"
+                    value={line.uom || ""}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      newLines[idx] = { ...line, uom: e.target.value || null };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                </div>
+                {quantity > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm font-medium">
+                        Serial Numbers
+                        {hasSerialsEnabled[idx] && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            ({serialsArray.filter(s => s.serial_number && s.serial_number.trim()).length} / {quantity})
+                          </span>
+                        )}
+                      </Label>
+                      <Button
+                        type="button"
+                        variant={hasSerialsEnabled[idx] ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => {
+                          const newEnabled = { ...hasSerialsEnabled };
+                          const isEnabled = !hasSerialsEnabled[idx];
+                          newEnabled[idx] = isEnabled;
+                          setHasSerialsEnabled(newEnabled);
+                          
+                          if (isEnabled) {
+                            // Initialize serials array when enabling
+                            const newLines = [...data.lines];
+                            const newSerials = Array.from({ length: quantity }, (_, i) => 
+                              currentSerials[i] || { serial_id: 0, serial_number: "" }
+                            );
+                            newLines[idx] = { ...line, serials: newSerials };
+                            onChange({ ...data, lines: newLines });
+                          }
+                        }}
+                      >
+                        {hasSerialsEnabled[idx] ? "Hide Serials" : `Add Serials (${quantity})`}
+                      </Button>
+                    </div>
+                    {hasSerialsEnabled[idx] && (
+                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+                        {serialsArray.slice(0, quantity).map((serial, serialIdx) => (
+                          <Input
+                            key={serialIdx}
+                            placeholder={`Serial ${serialIdx + 1}`}
+                            value={serial.serial_number}
+                            onChange={(e) => {
+                              const newLines = [...data.lines];
+                              const newSerials = [...serialsArray];
+                              newSerials[serialIdx] = { ...serial, serial_number: e.target.value };
+                              newLines[idx] = { ...line, serials: newSerials };
+                              onChange({ ...data, lines: newLines });
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -1161,6 +1198,15 @@ function ReceiptEditor({ data, onChange }: { data: ReceiptData; onChange: (data:
 }
 
 function IssueEditor({ data, onChange }: { data: IssueData; onChange: (data: IssueData) => void }) {
+  // Auto-enable serials if any line has serials with values
+  const initialSerialsEnabled = data.lines.reduce((acc, line, idx) => {
+    const hasSerials = line.serials && line.serials.some(s => s.serial_number && s.serial_number.trim());
+    if (hasSerials) acc[idx] = true;
+    return acc;
+  }, {} as Record<number, boolean>);
+  
+  const [hasSerialsEnabled, setHasSerialsEnabled] = useState<Record<number, boolean>>(initialSerialsEnabled);
+  
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4">
@@ -1201,13 +1247,6 @@ function IssueEditor({ data, onChange }: { data: IssueData; onChange: (data: Iss
             onChange={(e) => onChange({ ...data, header: { ...data.header, so_number: e.target.value || null } })}
           />
         </div>
-        <div>
-          <Label>Project Code</Label>
-          <Input
-            value={data.header.project_code || ""}
-            onChange={(e) => onChange({ ...data, header: { ...data.header, project_code: e.target.value || null } })}
-          />
-        </div>
       </div>
       <div>
         <Label>Notes</Label>
@@ -1219,48 +1258,126 @@ function IssueEditor({ data, onChange }: { data: IssueData; onChange: (data: Iss
       </div>
       <div>
         <Label>Items</Label>
-        <div className="space-y-2 mt-2">
-          {data.lines.map((line, idx) => (
-            <div key={idx} className="border rounded p-3 grid grid-cols-4 gap-2">
-              <Input
-                placeholder="Part Number"
-                value={line.part_number}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, part_number: e.target.value };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-              <Input
-                placeholder="Description"
-                value={line.description || ""}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, description: e.target.value || null };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-              <Input
-                placeholder="Quantity"
-                type="number"
-                value={line.quantity}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, quantity: Number(e.target.value) };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-              <Input
-                placeholder="UOM"
-                value={line.uom || ""}
-                onChange={(e) => {
-                  const newLines = [...data.lines];
-                  newLines[idx] = { ...line, uom: e.target.value || null };
-                  onChange({ ...data, lines: newLines });
-                }}
-              />
-            </div>
-          ))}
+        <div className="space-y-4 mt-2">
+          {data.lines.map((line, idx) => {
+            // Ensure serials array matches quantity
+            const currentSerials = line.serials || [];
+            const quantity = line.quantity || 0;
+            const serialsArray = Array.from({ length: Math.max(quantity, currentSerials.length) }, (_, i) => 
+              currentSerials[i] || { serial_id: 0, serial_number: "" }
+            );
+            
+            return (
+              <div key={idx} className="border rounded p-4 space-y-3">
+                <div className="grid grid-cols-4 gap-2">
+                  <Input
+                    placeholder="Part Number"
+                    value={line.part_number}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      newLines[idx] = { ...line, part_number: e.target.value };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                  <Input
+                    placeholder="Description"
+                    value={line.description || ""}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      newLines[idx] = { ...line, description: e.target.value || null };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                  <Input
+                    placeholder="Quantity"
+                    type="number"
+                    min="0"
+                    value={line.quantity}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      const newQty = Math.max(0, Number(e.target.value) || 0);
+                      const currentSerials = line.serials || [];
+                      // Adjust serials array to match new quantity only if serials are enabled
+                      let newSerials = currentSerials;
+                      if (hasSerialsEnabled[idx]) {
+                        newSerials = currentSerials.slice(0, newQty);
+                        // Fill remaining slots with empty serials
+                        while (newSerials.length < newQty) {
+                          newSerials.push({ serial_id: 0, serial_number: "" });
+                        }
+                      }
+                      newLines[idx] = { ...line, quantity: newQty, serials: newSerials };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                  <Input
+                    placeholder="UOM"
+                    value={line.uom || ""}
+                    onChange={(e) => {
+                      const newLines = [...data.lines];
+                      newLines[idx] = { ...line, uom: e.target.value || null };
+                      onChange({ ...data, lines: newLines });
+                    }}
+                  />
+                </div>
+                {quantity > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm font-medium">
+                        Serial Numbers
+                        {hasSerialsEnabled[idx] && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            ({serialsArray.filter(s => s.serial_number && s.serial_number.trim()).length} / {quantity})
+                          </span>
+                        )}
+                      </Label>
+                      <Button
+                        type="button"
+                        variant={hasSerialsEnabled[idx] ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => {
+                          const newEnabled = { ...hasSerialsEnabled };
+                          const isEnabled = !hasSerialsEnabled[idx];
+                          newEnabled[idx] = isEnabled;
+                          setHasSerialsEnabled(newEnabled);
+                          
+                          if (isEnabled) {
+                            // Initialize serials array when enabling
+                            const newLines = [...data.lines];
+                            const newSerials = Array.from({ length: quantity }, (_, i) => 
+                              currentSerials[i] || { serial_id: 0, serial_number: "" }
+                            );
+                            newLines[idx] = { ...line, serials: newSerials };
+                            onChange({ ...data, lines: newLines });
+                          }
+                        }}
+                      >
+                        {hasSerialsEnabled[idx] ? "Hide Serials" : `Add Serials (${quantity})`}
+                      </Button>
+                    </div>
+                    {hasSerialsEnabled[idx] && (
+                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+                        {serialsArray.slice(0, quantity).map((serial, serialIdx) => (
+                          <Input
+                            key={serialIdx}
+                            placeholder={`Serial ${serialIdx + 1}`}
+                            value={serial.serial_number}
+                            onChange={(e) => {
+                              const newLines = [...data.lines];
+                              const newSerials = [...serialsArray];
+                              newSerials[serialIdx] = { ...serial, serial_number: e.target.value };
+                              newLines[idx] = { ...line, serials: newSerials };
+                              onChange({ ...data, lines: newLines });
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -1307,14 +1424,6 @@ function TempIssueEditor({ data, onChange }: { data: TempIssueData; onChange: (d
           <Input
             value={data.header.status || ""}
             onChange={(e) => onChange({ ...data, header: { ...data.header, status: e.target.value || null } })}
-          />
-        </div>
-        <div>
-          <Label>Project Code</Label>
-          <Input
-            value={data.header.project_code || ""}
-            onChange={(e) => onChange({ ...data, header: { ...data.header, project_code: e.target.value ? Number(e.target.value) : null } })}
-            type="number"
           />
         </div>
       </div>
@@ -1654,10 +1763,6 @@ function generateReceiptHTML(data: ReceiptData): string {
             <span>${data.header.po_type || '—'}</span>
           </div>
           <div>
-            <label>Project:</label>
-            <span>${data.header.projects?.project_name || data.header.project_code || '—'}</span>
-          </div>
-          <div>
             <label>Vendor:</label>
             <span>${data.header.vendors?.vendor_name || data.header.vendor_id || '—'}</span>
           </div>
@@ -1698,7 +1803,7 @@ function generateReceiptHTML(data: ReceiptData): string {
                   <td class="part-no">${line.part_number || '—'}</td>
                   <td class="serial-no serial-list">
                     ${line.serials && line.serials.length > 0 
-                      ? line.serials.map(s => s.serial_number).join('<br>')
+                      ? line.serials.filter(s => s.serial_number && s.serial_number.trim()).map(s => s.serial_number).join('<br>') || '—'
                       : '—'
                     }
                   </td>
@@ -1731,29 +1836,44 @@ function generateIssueHTML(data: IssueData): string {
             line-height: 1.4;
           }
           .header { 
-            display: flex; 
-            justify-content: space-between; 
-            align-items: flex-start; 
-            margin-bottom: 30px;
-            border-bottom: 2px solid #000;
-            padding-bottom: 15px;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            width: 100%;
+            position: relative;
+          }
+          .header-top-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 10px;
           }
           .company-info {
-            flex: 1;
+            flex: 0 0 50%;
           }
           .company-logo {
-            font-size: 24px;
-            font-weight: bold;
             margin-bottom: 5px;
+          }
+          .company-logo img {
+            max-height: 60px;
+            width: auto;
+            object-fit: contain;
+          }
+          .company-name-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            width: 100%;
+            position: relative;
+            padding-right: 0;
           }
           .company-name {
             font-size: 14px;
             font-weight: bold;
-            margin-bottom: 8px;
           }
           .company-address {
             font-size: 11px;
-            line-height: 1.3;
+            line-height: 1.4;
             margin-bottom: 5px;
           }
           .company-contact {
@@ -1761,30 +1881,53 @@ function generateIssueHTML(data: IssueData): string {
           }
           .document-title {
             text-align: center;
-            flex: 1;
+            width: 100%;
+            margin-top: 10px;
           }
           .document-title h1 {
-            font-size: 20px;
+            font-size: 18px;
             font-weight: bold;
-            margin: 0 0 10px 0;
+            margin: 0;
+            text-decoration: underline;
+            text-align: center;
           }
           .recipient-info {
-            text-align: center;
-            font-size: 14px;
+            position: absolute;
+            right: 0;
+            text-align: right;
+            white-space: nowrap;
+          }
+          .recipient-name {
             font-weight: bold;
+            font-size: 14px;
+          }
+          .dc-number-display {
+            font-size: 11px;
+            margin-top: 4px;
           }
           .challan-details {
-            display: flex;
-            gap: 30px;
-            margin: 20px 0;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin: 15px 0;
+            padding: 10px 0;
+            border-top: 1px solid #000;
+            border-bottom: 1px solid #000;
             font-size: 12px;
           }
           .challan-details div {
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
+            justify-content: space-between;
+            align-items: center;
           }
           .challan-details label {
             font-weight: bold;
+            margin-right: 5px;
+          }
+          .challan-details span {
+            flex: 1;
+            text-align: right;
           }
           table { 
             width: 100%; 
@@ -1806,8 +1949,7 @@ function generateIssueHTML(data: IssueData): string {
           .s-no { width: 40px; text-align: center; }
           .noun { width: 200px; }
           .part-no { width: 120px; }
-          .serial-no { width: 120px; }
-          .igp-no { width: 120px; }
+          .serial-no { width: 150px; }
           .uom { width: 60px; text-align: center; }
           .qty { width: 60px; text-align: center; }
           .signatures {
@@ -1840,39 +1982,48 @@ function generateIssueHTML(data: IssueData): string {
       </head>
       <body>
         <div class="header">
-          <div class="company-info">
-            <div class="company-logo">CNS</div>
-            <div class="company-name">CNS ENGINEERING</div>
-            <div class="company-address">
-              70-A, XX Commercial Area, Phase III,<br>
-              Defence Housing Authority Lahore- Pakistan.
+          <div class="header-top-row">
+            <div class="company-info">
+              <div class="company-logo">
+                <img src="/cns_logo.png" alt="CNS Logo" />
+              </div>
+              <div class="company-address">
+                70-A, XX Commercial Area, Phase III,<br>
+                Defence Housing Authority Lahore- Pakistan.
+              </div>
+              <div class="company-contact">
+                Tel: +92 42 32560257 Fax: +92 42 32560258<br>
+                E-mail: Info@cnse.com.pk Web:
+              </div>
             </div>
-            <div class="company-contact">
-              Tel: +92 42 32560257 Fax: +92 42 32560258<br>
-              E-mail: Info@cnse.com.pk Web:
+          </div>
+          <div class="company-name-row">
+            <div class="company-name">CNS ENGINEERING</div>
+            <div class="recipient-info">
+              <div class="recipient-name">${data.header.projects?.project_name || 'N/A'}</div>
             </div>
           </div>
           <div class="document-title">
-            <h1>Delivery Challan</h1>
-            <div class="recipient-info">
-              ${data.header.projects?.project_name || 'N/A'}<br>
-              ${data.header.project_code || 'N/A'}
-            </div>
+            <h1 style="text-decoration: underline;">Delivery Challan</h1>
           </div>
         </div>
         
         <div class="challan-details">
           <div>
-            <label>Date:</label>
-            <span>${new Date(data.header.issue_date).toLocaleDateString('en-GB')}</span>
+            <label>Ref:-</label>
+            <span>CNS-${String(data.header.issue_id).padStart(9, '0')}</span>
           </div>
           <div>
-            <label>DC NO:</label>
+            <label>PO#</label>
+            <span>${data.header.so_number || '—'}</span>
+          </div>
+          <div>
+            <label>Date:-</label>
+            <span>${new Date(data.header.issue_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/,/g, '')}</span>
+          </div>
+          <div>
+            <label>DC#</label>
             <span>${data.header.dc_number || '—'}</span>
-          </div>
-          <div>
-            <label>OGP</label>
-            <span>${data.header.ogp_number || '—'}</span>
           </div>
         </div>
         
@@ -1884,13 +2035,12 @@ function generateIssueHTML(data: IssueData): string {
         ` : ''}
         
         <table>
-          <thead>
+            <thead>
             <tr>
-              <th class="s-no">S/N</th>
-              <th class="noun">Description</th>
-              <th class="part-no">Part No</th>
-              <th class="serial-no">Serial No</th>
-              <th class="igp-no">IGP No</th>
+              <th class="s-no">#</th>
+              <th class="noun">Item Description</th>
+              <th class="part-no">Part #</th>
+              <th class="serial-no">S/N</th>
               <th class="uom">UoM</th>
               <th class="qty">Qty</th>
             </tr>
@@ -1901,8 +2051,16 @@ function generateIssueHTML(data: IssueData): string {
                 <td class="s-no">${index + 1}</td>
                 <td class="noun">${line.description || line.part_number}</td>
                 <td class="part-no">${line.part_number}</td>
-                <td class="serial-no">${line.serials.length > 0 ? line.serials.map(serial => serial.serial_number).join(', ') : ''}</td>
-                <td class="igp-no">${line.igp_numbers.length > 0 ? line.igp_numbers.join(', ') : '—'}</td>
+                <td class="serial-no">${line.serials && line.serials.length > 0 && line.serials.some(s => s.serial_number && s.serial_number.trim()) 
+                  ? (() => {
+                      const validSerials = line.serials.filter(s => s.serial_number && s.serial_number.trim());
+                      // If more than 3 serials, show "As per the attached list"
+                      if (validSerials.length > 3) {
+                        return 'As per the attached list';
+                      }
+                      return validSerials.map(serial => serial.serial_number).join(', ');
+                    })()
+                  : '—'}</td>
                 <td class="uom">${line.uom || 'Nos'}</td>
                 <td class="qty">${line.quantity}</td>
               </tr>
@@ -1952,9 +2110,12 @@ function generateTempIssueHTML(data: TempIssueData): string {
             flex: 1;
           }
           .company-logo {
-            font-size: 24px;
-            font-weight: bold;
             margin-bottom: 5px;
+          }
+          .company-logo img {
+            max-height: 60px;
+            width: auto;
+            object-fit: contain;
           }
           .company-name {
             font-size: 14px;
@@ -2076,7 +2237,9 @@ function generateTempIssueHTML(data: TempIssueData): string {
       <body>
         <div class="header">
           <div class="company-info">
-            <div class="company-logo">CNS</div>
+            <div class="company-logo">
+              <img src="/cns_logo.png" alt="CNS Logo" />
+            </div>
             <div class="company-name">CNS ENGINEERING</div>
             <div class="company-address">
               70-A, XX Commercial Area, Phase III,<br>
@@ -2090,8 +2253,7 @@ function generateTempIssueHTML(data: TempIssueData): string {
           <div class="document-title">
             <h1>Temporary Issue</h1>
             <div class="recipient-info">
-              ${data.header.project_name || data.header.project_code || 'N/A'}<br>
-              ${data.header.project_code ? `Project Code: ${data.header.project_code}` : ''}
+              ${data.header.project_name || 'N/A'}
             </div>
           </div>
         </div>

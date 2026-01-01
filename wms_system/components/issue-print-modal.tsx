@@ -232,29 +232,44 @@ function generatePrintHTML(printContent: IssuePrintData): string {
             line-height: 1.4;
           }
           .header { 
-            display: flex; 
-            justify-content: space-between; 
-            align-items: flex-start; 
-            margin-bottom: 30px;
-            border-bottom: 2px solid #000;
-            padding-bottom: 15px;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            width: 100%;
+            position: relative;
+          }
+          .header-top-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 10px;
           }
           .company-info {
-            flex: 1;
+            flex: 0 0 50%;
           }
           .company-logo {
-            font-size: 24px;
-            font-weight: bold;
             margin-bottom: 5px;
+          }
+          .company-logo img {
+            max-height: 60px;
+            width: auto;
+            object-fit: contain;
+          }
+          .company-name-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            width: 100%;
+            position: relative;
+            padding-right: 0;
           }
           .company-name {
             font-size: 14px;
             font-weight: bold;
-            margin-bottom: 8px;
           }
           .company-address {
             font-size: 11px;
-            line-height: 1.3;
+            line-height: 1.4;
             margin-bottom: 5px;
           }
           .company-contact {
@@ -262,30 +277,53 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           }
           .document-title {
             text-align: center;
-            flex: 1;
+            width: 100%;
+            margin-top: 10px;
           }
           .document-title h1 {
-            font-size: 20px;
+            font-size: 18px;
             font-weight: bold;
-            margin: 0 0 10px 0;
+            margin: 0;
+            text-decoration: underline;
+            text-align: center;
           }
           .recipient-info {
-            text-align: center;
-            font-size: 14px;
+            position: absolute;
+            right: 0;
+            text-align: right;
+            white-space: nowrap;
+          }
+          .recipient-name {
             font-weight: bold;
+            font-size: 14px;
+          }
+          .dc-number-display {
+            font-size: 11px;
+            margin-top: 4px;
           }
           .challan-details {
-            display: flex;
-            gap: 30px;
-            margin: 20px 0;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin: 15px 0;
+            padding: 10px 0;
+            border-top: 1px solid #000;
+            border-bottom: 1px solid #000;
             font-size: 12px;
           }
           .challan-details div {
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
+            justify-content: space-between;
+            align-items: center;
           }
           .challan-details label {
             font-weight: bold;
+            margin-right: 5px;
+          }
+          .challan-details span {
+            flex: 1;
+            text-align: right;
           }
           table { 
             width: 100%; 
@@ -307,8 +345,7 @@ function generatePrintHTML(printContent: IssuePrintData): string {
           .s-no { width: 40px; text-align: center; }
           .noun { width: 200px; }
           .part-no { width: 120px; }
-          .serial-no { width: 120px; }
-          .igp-no { width: 120px; }
+          .serial-no { width: 150px; }
           .uom { width: 60px; text-align: center; }
           .qty { width: 60px; text-align: center; }
           .signatures {
@@ -341,39 +378,48 @@ function generatePrintHTML(printContent: IssuePrintData): string {
       </head>
       <body>
         <div class="header">
-          <div class="company-info">
-            <div class="company-logo">CNS</div>
-            <div class="company-name">CNS ENGINEERING</div>
-            <div class="company-address">
-              70-A, XX Commercial Area, Phase III,<br>
-              Defence Housing Authority Lahore- Pakistan.
+          <div class="header-top-row">
+            <div class="company-info">
+              <div class="company-logo">
+                <img src="/cns_logo.png" alt="CNS Logo" />
+              </div>
+              <div class="company-address">
+                70-A, XX Commercial Area, Phase III,<br>
+                Defence Housing Authority Lahore- Pakistan.
+              </div>
+              <div class="company-contact">
+                Tel: +92 42 32560257 Fax: +92 42 32560258<br>
+                E-mail: Info@cnse.com.pk Web:
+              </div>
             </div>
-            <div class="company-contact">
-              Tel: +92 42 32560257 Fax: +92 42 32560258<br>
-              E-mail: Info@cnse.com.pk Web:
+          </div>
+          <div class="company-name-row">
+            <div class="company-name">CNS ENGINEERING</div>
+            <div class="recipient-info">
+              <div class="recipient-name">${printContent.header.projects?.project_name || 'N/A'}</div>
             </div>
           </div>
           <div class="document-title">
-            <h1>Delivery Challan</h1>
-            <div class="recipient-info">
-              ${printContent.header.projects?.project_name || 'N/A'}<br>
-              ${printContent.header.project_code || 'N/A'}
-            </div>
+            <h1 style="text-decoration: underline;">Delivery Challan</h1>
           </div>
         </div>
         
         <div class="challan-details">
           <div>
-            <label>Date:</label>
-            <span>${new Date(printContent.header.issue_date).toLocaleDateString('en-GB')}</span>
+            <label>Ref:-</label>
+            <span>CNS-${String(printContent.header.issue_id).padStart(9, '0')}</span>
           </div>
           <div>
-            <label>DC NO:</label>
+            <label>PO#</label>
+            <span>${printContent.header.so_number || '—'}</span>
+          </div>
+          <div>
+            <label>Date:-</label>
+            <span>${new Date(printContent.header.issue_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/,/g, '')}</span>
+          </div>
+          <div>
+            <label>DC#</label>
             <span>${printContent.header.dc_number || '—'}</span>
-          </div>
-          <div>
-            <label>OGP</label>
-            <span>${printContent.header.ogp_number || '—'}</span>
           </div>
         </div>
         
@@ -385,13 +431,12 @@ function generatePrintHTML(printContent: IssuePrintData): string {
         ` : ''}
         
         <table>
-          <thead>
+            <thead>
             <tr>
-              <th class="s-no">S/N</th>
-              <th class="noun">Description</th>
-              <th class="part-no">Part No</th>
-              <th class="serial-no">Serial No</th>
-              <th class="igp-no">IGP No</th>
+              <th class="s-no">#</th>
+              <th class="noun">Item Description</th>
+              <th class="part-no">Part #</th>
+              <th class="serial-no">S/N</th>
               <th class="uom">UoM</th>
               <th class="qty">Qty</th>
             </tr>
@@ -402,8 +447,16 @@ function generatePrintHTML(printContent: IssuePrintData): string {
                 <td class="s-no">${index + 1}</td>
                 <td class="noun">${line.description || line.part_number}</td>
                 <td class="part-no">${line.part_number}</td>
-                <td class="serial-no">${line.serials.length > 0 ? line.serials.map(serial => serial.serial_number).join(', ') : ''}</td>
-                <td class="igp-no">${line.igp_numbers.length > 0 ? line.igp_numbers.join(', ') : '—'}</td>
+                <td class="serial-no">${line.serials && line.serials.length > 0 && line.serials.some(s => s.serial_number && s.serial_number.trim()) 
+                  ? (() => {
+                      const validSerials = line.serials.filter(s => s.serial_number && s.serial_number.trim());
+                      // If more than 3 serials, show "As per the attached list"
+                      if (validSerials.length > 3) {
+                        return 'As per the attached list';
+                      }
+                      return validSerials.map(serial => serial.serial_number).join(', ');
+                    })()
+                  : '—'}</td>
                 <td class="uom">${line.uom || 'Nos'}</td>
                 <td class="qty">${line.quantity}</td>
               </tr>

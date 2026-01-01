@@ -181,9 +181,12 @@ function generatePrintHTML(printContent: TempIssuePrintData): string {
             flex: 1;
           }
           .company-logo {
-            font-size: 24px;
-            font-weight: bold;
             margin-bottom: 5px;
+          }
+          .company-logo img {
+            max-height: 60px;
+            width: auto;
+            object-fit: contain;
           }
           .company-name {
             font-size: 14px;
@@ -305,7 +308,9 @@ function generatePrintHTML(printContent: TempIssuePrintData): string {
       <body>
         <div class="header">
           <div class="company-info">
-            <div class="company-logo">CNS</div>
+            <div class="company-logo">
+              <img src="/cns_logo.png" alt="CNS Logo" />
+            </div>
             <div class="company-name">CNS ENGINEERING</div>
             <div class="company-address">
               70-A, XX Commercial Area, Phase III,<br>

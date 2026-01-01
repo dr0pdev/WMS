@@ -10,7 +10,7 @@ const defaultUrl = process.env.VERCEL_URL
 
 export const metadata: Metadata = {
   metadataBase: new URL(defaultUrl),
-  title: "WMS - Warehouse Management System",
+  title: "StockFlow - Warehouse Management System",
   description: "Manage your warehouse inventory, receipts, issues, and projects",
 };
 

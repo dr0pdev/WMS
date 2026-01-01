@@ -23,7 +23,7 @@ export default function BackupPage() {
 
       const blob = await response.blob();
       const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
-      const filename = `wms_backup_${timestamp}.sql`;
+      const filename = `stockflow_backup_${timestamp}.sql`;
       
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");

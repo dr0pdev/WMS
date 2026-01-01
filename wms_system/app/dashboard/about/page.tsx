@@ -96,7 +96,7 @@ export default function AboutPage() {
         </CardHeader>
         <CardContent>
           <p className="text-muted-foreground mb-4">
-            This Warehouse Management System (WMS) is a comprehensive solution for managing inventory, 
+            StockFlow is a comprehensive Warehouse Management System for managing inventory, 
             tracking receipts, issues, projects, and vendors. Built with modern web technologies to provide 
             a fast, responsive, and user-friendly experience.
           </p>
