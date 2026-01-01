@@ -83,21 +83,69 @@ export default function ItemsPage() {
   const [importBusy, setImportBusy] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importTotal, setImportTotal] = useState(0);
+  
+  // Server-side pagination state
+  const [currentPage, setCurrentPage] = useState(0);
+  const [pageSize] = useState(50); // Items per page
+  const [totalItems, setTotalItems] = useState(0);
+  const [fetchAllItems, setFetchAllItems] = useState(false); // Toggle for bulk operations
 
-  const fetchItems = useCallback(async () => {
+  const fetchItems = useCallback(async (page: number = 0, size: number = pageSize, fetchAll: boolean = false) => {
     try {
       setLoading(true);
       setError(null);
       const supabase = await createClient();
       
-      // Fetch all items by paginating through results (Supabase default limit is 1000)
-      const allItems: Item[] = [];
-      let from = 0;
-      const pageSize = 1000;
-      let hasMore = true;
+      if (fetchAll) {
+        // Fetch all items for bulk operations (existing behavior)
+        const allItems: Item[] = [];
+        let from = 0;
+        const fullPageSize = 1000;
+        let hasMore = true;
 
-      while (hasMore) {
-        const { data, error } = await supabase
+        while (hasMore) {
+          const { data, error } = await supabase
+            .from("items")
+            .select(`
+              id,
+              part_number,
+              description,
+              uom,
+              quantity,
+              project_code,
+              item_group_id,
+              item_location,
+              item_groups!item_group_id (
+                name
+              ),
+              projects!project_code (
+                project_name
+              )
+            `, { count: 'exact' })
+            .order("part_number", { ascending: true })
+            .range(from, from + fullPageSize - 1);
+
+          if (error) {
+            throw error;
+          }
+
+          if (data && data.length > 0) {
+            allItems.push(...(data as unknown as Item[]));
+            hasMore = data.length === fullPageSize;
+            from += fullPageSize;
+          } else {
+            hasMore = false;
+          }
+        }
+
+        setItems(allItems);
+        setTotalItems(allItems.length);
+      } else {
+        // Server-side pagination: fetch only current page
+        const from = page * size;
+        const to = from + size - 1;
+        
+        const { data, error, count } = await supabase
           .from("items")
           .select(`
             id,
@@ -114,35 +162,42 @@ export default function ItemsPage() {
             projects!project_code (
               project_name
             )
-          `)
+          `, { count: 'exact' })
           .order("part_number", { ascending: true })
-          .range(from, from + pageSize - 1); // range is inclusive on both ends
+          .range(from, to);
 
         if (error) {
           throw error;
         }
 
-        if (data && data.length > 0) {
-          allItems.push(...(data as unknown as Item[]));
-          // If we got fewer than pageSize items, we've reached the end
-          hasMore = data.length === pageSize;
-          from += pageSize;
-        } else {
-          hasMore = false;
-        }
+        setItems((data as unknown as Item[]) || []);
+        setTotalItems(count ?? 0);
+        setCurrentPage(page);
       }
-
-      setItems(allItems);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load items");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [pageSize]);
 
   useEffect(() => {
-    fetchItems();
-  }, [fetchItems]);
+    fetchItems(0, pageSize, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Only run on mount
+  
+  // Fetch all items when bulk modal opens
+  useEffect(() => {
+    if (showBulkModal && !fetchAllItems) {
+      setFetchAllItems(true);
+      fetchItems(0, pageSize, true);
+    } else if (!showBulkModal && fetchAllItems) {
+      // Reset to paginated view when modal closes
+      setFetchAllItems(false);
+      fetchItems(0, pageSize, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showBulkModal]); // Only depend on showBulkModal
 
   useEffect(() => {
     if (!showBulkModal) return;
@@ -237,11 +292,41 @@ export default function ItemsPage() {
               <p className="text-red-600">{error}</p>
             </div>
           ) : (
-            <ItemsTable 
-              data={items} 
-              loading={loading} 
-              onItemUpdated={fetchItems} 
-            />
+            <>
+              <ItemsTable 
+                data={items} 
+                loading={loading} 
+                onItemUpdated={() => fetchItems(currentPage, pageSize, fetchAllItems)} 
+              />
+              {!fetchAllItems && (
+                <div className="flex items-center justify-between mt-4">
+                  <div className="text-sm text-muted-foreground">
+                    Showing {items.length > 0 ? currentPage * pageSize + 1 : 0} - {Math.min((currentPage + 1) * pageSize, totalItems)} of {totalItems} items
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fetchItems(currentPage - 1, pageSize, false)}
+                      disabled={currentPage === 0 || loading}
+                    >
+                      Previous
+                    </Button>
+                    <span className="text-sm">
+                      Page {currentPage + 1} of {Math.ceil(totalItems / pageSize) || 1}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fetchItems(currentPage + 1, pageSize, false)}
+                      disabled={(currentPage + 1) * pageSize >= totalItems || loading}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </CardContent>
       </Card>

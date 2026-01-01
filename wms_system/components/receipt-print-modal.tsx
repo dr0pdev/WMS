@@ -243,10 +243,6 @@ export async function printReceipt(receiptId: number) {
               <span>${printContent.header.po_type || '—'}</span>
             </div>
             <div>
-              <label>Project:</label>
-              <span>${printContent.header.projects?.project_name || printContent.header.project_code || '—'}</span>
-            </div>
-            <div>
               <label>Vendor:</label>
               <span>${printContent.header.vendors?.vendor_name || printContent.header.vendor_id || '—'}</span>
             </div>
