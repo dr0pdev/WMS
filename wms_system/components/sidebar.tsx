@@ -101,7 +101,7 @@ export function Sidebar({ className }: SidebarProps) {
         <div className="flex flex-col h-full pt-20 px-4">
           {/* Logo/Title */}
           <div className="mb-8">
-            <h1 className="text-2xl font-bold text-foreground">WMS</h1>
+            <h1 className="text-2xl font-bold text-foreground">StockFlow</h1>
             {/* <p className="text-sm text-muted-foreground">
               Warehouse Management System
             </p> */}
@@ -133,7 +133,7 @@ export function Sidebar({ className }: SidebarProps) {
 
           {/* Footer (empty to remove backend status from sidebar) */}
           <div className="py-4 border-t space-y-2">
-            <p className="text-xs text-muted-foreground text-center">© WMS</p>
+            <p className="text-xs text-muted-foreground text-center">© StockFlow</p>
           </div>
         </div>
       </aside>

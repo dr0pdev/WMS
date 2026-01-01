@@ -56,9 +56,9 @@ export async function GET() {
 
 async function generateBackupViaAPI(supabase: SupabaseClient) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
-  const backupName = `wms_backup_${timestamp}.sql`;
+  const backupName = `stockflow_backup_${timestamp}.sql`;
   
-  let sqlDump = `-- WMS Database Backup
+  let sqlDump = `-- StockFlow Database Backup
 -- Generated: ${new Date().toISOString()}
 -- Database: ${process.env.NEXT_PUBLIC_SUPABASE_URL}
 
