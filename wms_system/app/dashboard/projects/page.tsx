@@ -227,7 +227,7 @@ const ProjectSummaryCharts = React.memo(({ summary, onViewItems }: { summary: Pr
                 />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip 
-                  formatter={(value: number, name: string) => [value, name]}
+                  formatter={(value: number | undefined, name: string | undefined) => [value ?? 0, name ?? '']}
                   labelFormatter={tooltipLabelFormatter}
                 />
                 <Legend />
