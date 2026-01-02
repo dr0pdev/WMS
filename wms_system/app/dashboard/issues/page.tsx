@@ -8,9 +8,11 @@ import { Input } from "@/components/ui/input";
 import { AddIssueModal } from "@/components/add-issue-modal";
 import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
+import { EditIssueModal } from "@/components/edit-issue-modal";
 import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
 import { printIssue } from "@/components/issue-print-modal";
 import { printTempIssue } from "@/components/temp-issue-print-modal";
+import { Pencil } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
@@ -36,6 +38,8 @@ export default function IssuesPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
   const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editIssueId, setEditIssueId] = useState<number | null>(null);
   const [tempDetailOpen, setTempDetailOpen] = useState(false);
   const [selectedTempIssueId, setSelectedTempIssueId] = useState<number | null>(null);
   const [searchOgp, setSearchOgp] = useState("");
@@ -643,18 +647,33 @@ export default function IssuesPage() {
                                   <Printer className="h-4 w-4" />
                                 </Button>
                                 {!r.is_reversed && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleReverseIssue(r.issue_id);
-                                    }}
-                                    className="h-8 w-8 p-0"
-                                    title="Reverse Issue"
-                                  >
-                                    <RotateCcw className="h-4 w-4" />
-                                  </Button>
+                                  <>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditIssueId(r.issue_id);
+                                        setEditOpen(true);
+                                      }}
+                                      className="h-8 w-8 p-0"
+                                      title="Edit Issue"
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleReverseIssue(r.issue_id);
+                                      }}
+                                      className="h-8 w-8 p-0"
+                                      title="Reverse Issue"
+                                    >
+                                      <RotateCcw className="h-4 w-4" />
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             </TableCell>
@@ -868,6 +887,18 @@ export default function IssuesPage() {
           setSelectedIssueId(null);
         }} 
         issueId={selectedIssueId} 
+      />
+
+      <EditIssueModal
+        open={editOpen}
+        onClose={() => {
+          setEditOpen(false);
+          setEditIssueId(null);
+        }}
+        issueId={editIssueId}
+        onIssueUpdated={() => {
+          setRefreshKey(prev => prev + 1);
+        }}
       />
 
       <TempIssueDetailModal 

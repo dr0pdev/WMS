@@ -10,9 +10,11 @@ import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { AddReceiptModal } from "@/components/add-receipt-modal";
+import { EditReceiptModal } from "@/components/edit-receipt-modal";
 import { printReceipt } from "@/components/receipt-print-modal";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
+import { Pencil } from "lucide-react";
 
 type ReceiptHeaderRow = {
   receipt_id: number;
@@ -37,6 +39,8 @@ export default function ReceiptsPage() {
   const [viewOpen, setViewOpen] = useState(false);
   const [viewId, setViewId] = useState<number | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editReceiptId, setEditReceiptId] = useState<number | null>(null);
   const [searchIgp, setSearchIgp] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
   const [searchPoNumber, setSearchPoNumber] = useState("");
@@ -378,15 +382,29 @@ export default function ReceiptsPage() {
                                   <Printer className="h-4 w-4" />
                                 </Button>
                                 {!r.reversed && (
-                                  <Button 
-                                    variant="outline" 
-                                    size="icon" 
-                                    className="h-8 w-8" 
-                                    title="Reverse Receipt"
-                                    onClick={() => handleReverseReceipt(r.receipt_id)}
-                                  >
-                                    <RotateCcw className="h-4 w-4" />
-                                  </Button>
+                                  <>
+                                    <Button 
+                                      variant="outline" 
+                                      size="icon" 
+                                      className="h-8 w-8" 
+                                      title="Edit Receipt"
+                                      onClick={() => {
+                                        setEditReceiptId(r.receipt_id);
+                                        setEditOpen(true);
+                                      }}
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                    <Button 
+                                      variant="outline" 
+                                      size="icon" 
+                                      className="h-8 w-8" 
+                                      title="Reverse Receipt"
+                                      onClick={() => handleReverseReceipt(r.receipt_id)}
+                                    >
+                                      <RotateCcw className="h-4 w-4" />
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             </TableCell>
@@ -423,6 +441,19 @@ export default function ReceiptsPage() {
         setSortAsc((v) => !v);
         setTimeout(() => setSortAsc((v) => !v), 0);
       }} />
+      <EditReceiptModal
+        open={editOpen}
+        onClose={() => {
+          setEditOpen(false);
+          setEditReceiptId(null);
+        }}
+        receiptId={editReceiptId}
+        onReceiptUpdated={() => {
+          // reload list
+          setSortAsc((v) => !v);
+          setTimeout(() => setSortAsc((v) => !v), 0);
+        }}
+      />
     </div>
   );
 }
