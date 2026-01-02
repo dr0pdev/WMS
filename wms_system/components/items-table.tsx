@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ArrowUpDown, ChevronLeft, ChevronRight, Eye, Pencil, Trash2, Copy } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ChevronRight, Pencil, Trash2, Copy, ClipboardCopy } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -65,11 +65,6 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
     pageSize: 10,
   });
   const [openRowId, setOpenRowId] = useState<string | null>(null);
-  const [serialsOpen, setSerialsOpen] = useState(false);
-  const [serialsLoading, setSerialsLoading] = useState(false);
-  const [serialsError, setSerialsError] = useState<string | null>(null);
-  const [serials, setSerials] = useState<{ serial_number: string | null }[]>([]);
-  const [serialsPartNumber, setSerialsPartNumber] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editItem, setEditItem] = useState<Item | null>(null);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
@@ -163,46 +158,14 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
     }
   };
 
-  const handleViewSerials = async (partNumber: string, itemId?: number) => {
-    setOpenRowId(null);
-    setSerialsOpen(true);
-    setSerialsPartNumber(partNumber);
-    setSerialsLoading(true);
-    setSerialsError(null);
+  const handleCopyPartNumber = async (partNumber: string) => {
     try {
-      console.log("Fetching serials for part number:", partNumber);
-      const supabase = await createClient();
-      
-      // First get the item_id if not provided
-      let actualItemId = itemId;
-      if (!actualItemId) {
-        const { data: itemData, error: itemError } = await supabase
-          .from("items")
-          .select("id")
-          .eq("part_number", partNumber)
-          .limit(1)
-          .maybeSingle();
-        if (itemError) throw itemError;
-        if (!itemData) throw new Error("Item not found");
-        actualItemId = itemData.id;
-      }
-      
-      const { data: rows, error } = await supabase
-        .from("item_serials")
-        .select("serial_number")
-        .eq("item_id", actualItemId)
-        .order("serial_number", { ascending: true, nullsFirst: true });
-      if (error) {
-        setSerialsError(error.message || "Failed to load serials");
-        setSerials([]);
-      } else {
-        setSerials(rows || []);
-      }
-    } catch (e: unknown) {
-      setSerialsError(e instanceof Error ? e.message : "Unexpected error");
-      setSerials([]);
-    } finally {
-      setSerialsLoading(false);
+      await navigator.clipboard.writeText(partNumber);
+      toast.success(`Part number "${partNumber}" copied to clipboard`);
+      setOpenRowId(null);
+    } catch (err: unknown) {
+      console.error("Error copying part number:", err);
+      toast.error("Failed to copy part number");
     }
   };
 
@@ -510,9 +473,9 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
                     </TableRow>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" sideOffset={4}>
-                    <DropdownMenuItem onClick={() => handleViewSerials(row.original.part_number, row.original.id)} className="text-blue-600 focus:text-blue-700">
-                      <Eye className="mr-2 h-4 w-4" />
-                      View Serial Numbers
+                    <DropdownMenuItem onClick={() => handleCopyPartNumber(row.original.part_number)} className="text-purple-600 focus:text-purple-700">
+                      <ClipboardCopy className="mr-2 h-4 w-4" />
+                      Copy Part Number
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => { setEditItem(row.original as Item); setEditOpen(true); }} className="text-amber-600 focus:text-amber-700">
                       <Pencil className="mr-2 h-4 w-4" />
@@ -552,56 +515,6 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           </TableBody>
         </Table>
       </div>
-
-      {/* Serials Modal */}
-      {serialsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setSerialsOpen(false)} />
-          <div className="relative z-10 w-full max-w-xl">
-            <div className="rounded-md border bg-background shadow">
-              <div className="flex items-center justify-between border-b p-4">
-                <div className="font-semibold">Serial Numbers {serialsPartNumber ? `for ${serialsPartNumber}` : ""}</div>
-                <Button variant="outline" size="sm" onClick={() => setSerialsOpen(false)}>Close</Button>
-              </div>
-              <div className="p-4">
-                {serialsError && (
-                  <div className="mb-3 rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">
-                    {serialsError}
-                  </div>
-                )}
-                {serialsLoading ? (
-                  <div className="py-6 text-sm text-muted-foreground">Loading serials...</div>
-                ) : (
-                  <div className="rounded-md border">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Serial Number</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {serials.length ? (
-                          serials.map((s, idx) => (
-                            <TableRow key={idx}>
-                              <TableCell>{s.serial_number ?? "—"}</TableCell>
-                            </TableRow>
-                          ))
-                        ) : (
-                          <TableRow>
-                            <TableCell className="h-24 text-center text-sm text-muted-foreground">
-                              No serials found.
-                            </TableCell>
-                          </TableRow>
-                        )}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Pagination */}
       <div className="flex flex-col gap-4 py-4 sm:flex-row sm:items-center sm:justify-between">
