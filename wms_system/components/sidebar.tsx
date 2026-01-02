@@ -18,6 +18,7 @@ import {
   Database,
   Info,
   Printer,
+  History,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -32,6 +33,7 @@ const navigation = [
   { name: "Issues", href: "/dashboard/issues", icon: FileText },
   { name: "Projects", href: "/dashboard/projects", icon: FolderKanban },
   { name: "Vendors", href: "/dashboard/vendors", icon: Users },
+  { name: "Audit Logs", href: "/dashboard/audit-logs", icon: History },
   { name: "Print Editor", href: "/dashboard/print-editor", icon: Printer },
   { name: "Backup", href: "/dashboard/backup", icon: Database },
   { name: "About", href: "/dashboard/about", icon: Info },
