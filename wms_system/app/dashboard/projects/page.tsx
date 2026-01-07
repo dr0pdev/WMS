@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -85,7 +85,7 @@ const ItemGroupItemsModal = ({ open, onClose, projectCode, projectName, itemGrou
         if (fetchError) throw fetchError;
         
         if (!cancelled) {
-          setItems((data || []).map((item: any) => ({
+          setItems((data || []).map((item: { part_number: string; description: string | null; uom: string | null; quantity: number | null; item_location: string | null }) => ({
             part_number: item.part_number,
             description: item.description,
             uom: item.uom,
@@ -693,7 +693,7 @@ export default function ProjectsPage() {
         if (issuesError) {
           console.error(`Error fetching issue lines for project ${projectCode}:`, issuesError);
         } else {
-          issuedData = (issuesLinesData || []).map((line: any) => {
+          issuedData = (issuesLinesData || []).map((line: { quantity: number; item_id: number; items: { item_group_id: number | null; item_groups: { name: string }[] | null }[] }) => {
             const item = Array.isArray(line.items) ? line.items[0] : line.items;
             const itemGroup = Array.isArray(item?.item_groups) ? item.item_groups[0] : item?.item_groups;
             return {
@@ -709,7 +709,7 @@ export default function ProjectsPage() {
       const groupMap = new Map<string, { item_group_id: number | null; inInventory: number; issued: number }>();
 
       // Process inventory items
-      (inventoryData || []).forEach((item: any) => {
+      (inventoryData || []).forEach((item: { item_group_id: number | null; quantity: number; item_groups: { name: string } | { name: string }[] | null }) => {
         const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
         const groupName = itemGroup?.name || "Uncategorized";
         const existing = groupMap.get(groupName) || { item_group_id: item.item_group_id || null, inInventory: 0, issued: 0 };
@@ -721,7 +721,7 @@ export default function ProjectsPage() {
       });
 
       // Process issued items
-      issuedData.forEach((item: any) => {
+      issuedData.forEach((item) => {
         const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
         const groupName = itemGroup?.name || "Uncategorized";
         const existing = groupMap.get(groupName) || { item_group_id: item.item_group_id || null, inInventory: 0, issued: 0 };
@@ -774,37 +774,7 @@ export default function ProjectsPage() {
     } else {
       fetchProjectSummary(selectedProject.project_code);
     }
-  }, [selectedProject?.project_code, summaryCache, fetchProjectSummary]);
-
-  useEffect(() => {
-    if (!selectedProject) {
-      setSelectedProjectSummary(null);
-      return;
-    }
-
-    // Check cache first
-    const cached = summaryCache.get(selectedProject.project_code);
-    if (cached) {
-      setSelectedProjectSummary(cached);
-    } else {
-      fetchProjectSummary(selectedProject.project_code);
-    }
-  }, [selectedProject?.project_code, summaryCache, fetchProjectSummary]);
-
-  useEffect(() => {
-    if (!selectedProject) {
-      setSelectedProjectSummary(null);
-      return;
-    }
-
-    // Check cache first
-    const cached = summaryCache.get(selectedProject.project_code);
-    if (cached) {
-      setSelectedProjectSummary(cached);
-    } else {
-      fetchProjectSummary(selectedProject.project_code);
-    }
-  }, [selectedProject?.project_code, summaryCache, fetchProjectSummary]);
+  }, [selectedProject, summaryCache, fetchProjectSummary]);
 
   const handleProjectSelect = useCallback((project: Project) => {
     setSelectedProject(project);
@@ -899,7 +869,7 @@ export default function ProjectsPage() {
       console.error("Unexpected error updating project status", e);
       toast.error("Unexpected error updating project status");
     }
-  }, [selectedProject]);
+  }, [selectedProject, fetchProjectSummary]);
 
   const handleToggleDefaultProject = useCallback(async (project: Project) => {
     try {
@@ -1008,7 +978,7 @@ export default function ProjectsPage() {
     } finally {
       setEditProjectBusy(false);
     }
-  }, [editingProject, editProjectName, selectedProject, fetchProjectSummary]);
+  }, [editingProject, editProjectName, selectedProject, fetchProjectSummary, handleCloseEditProject]);
 
   return (
     <div className="space-y-6">
