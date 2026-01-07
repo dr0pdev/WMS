@@ -187,7 +187,7 @@ export default function ItemsPage() {
 
   const handleItemAdded = useCallback(() => {
     fetchItems();
-  }, []);
+  }, [fetchItems]);
 
   // Memoized filtered items with single-pass filtering (optimized)
   const filteredItems = useMemo(() => {

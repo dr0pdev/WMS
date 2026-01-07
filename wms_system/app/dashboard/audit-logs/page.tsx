@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { createClient } from "@/lib/supabase/client";
 import { useDebounce } from "@/lib/hooks/useDebounce";
-import { Search, Calendar, User, FileText, RefreshCw, ChevronDown, ChevronRight } from "lucide-react";
+import { Search, Calendar, User, FileText, RefreshCw } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -45,7 +45,7 @@ export default function AuditLogsPage() {
       setError(null);
       const supabase = await createClient();
       
-      let query = supabase
+      const query = supabase
         .from("receipt_issue_audit_log")
         .select("*")
         .order("changed_at", { ascending: false })

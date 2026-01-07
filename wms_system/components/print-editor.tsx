@@ -1,18 +1,19 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
-import { Printer, Search, FileText, Package, User, RefreshCw } from "lucide-react";
+import { Printer, Search, FileText, Package, User, RefreshCw, Layers } from "lucide-react";
 import { toast } from "sonner";
 
 type SupabaseClient = ReturnType<typeof createClient>;
-type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor";
+type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor" | "daily_in_out" | "item_group_summary";
 
 // Type guard helpers for Supabase responses
 function isArray<T>(value: T | T[] | null | undefined): value is T[] {
@@ -83,7 +84,7 @@ function openPrintWindow(html: string, onError: (error: string) => void): Window
     };
     
     // Store cleanup on window for potential manual cleanup
-    (printWindow as any).__printCleanup = cleanup;
+    (printWindow as Window & { __printCleanup?: () => void }).__printCleanup = cleanup;
     
     return printWindow;
   } catch (error) {
@@ -208,6 +209,43 @@ type VendorData = {
   }>;
 };
 
+type DailyInOutData = {
+  date: string;
+  issues: Array<{
+    issue_id: number;
+    ogp_number: string | null;
+    part_number: string;
+    description: string | null;
+    project_name: string | null;
+    quantity: number;
+  }>;
+  receipts: Array<{
+    receipt_id: number;
+    igp_number: string | null;
+    part_number: string;
+    description: string | null;
+    project_name: string | null;
+    quantity: number;
+  }>;
+  summary: Array<{
+    item_group_id: number | null;
+    item_group_name: string | null;
+    part_number: string;
+    description: string | null;
+    total_quantity: number;
+  }>;
+};
+
+type ItemGroupSummaryData = {
+  summary: Array<{
+    item_group_id: number | null;
+    item_group_name: string | null;
+    part_number: string;
+    description: string | null;
+    total_quantity: number;
+  }>;
+};
+
 export function PrintEditor() {
   const [documentType, setDocumentType] = useState<DocumentType>("receipt");
   const [recordId, setRecordId] = useState<string>("");
@@ -233,6 +271,13 @@ export function PrintEditor() {
   // Vendor state
   const [vendorData, setVendorData] = useState<VendorData | null>(null);
   const [vendorOptions, setVendorOptions] = useState<Array<{ vendor_id: number; vendor_name: string }>>([]);
+
+  // Daily In/Out state
+  const [dailyInOutData, setDailyInOutData] = useState<DailyInOutData | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+
+  // Item Group Summary state
+  const [itemGroupSummaryData, setItemGroupSummaryData] = useState<ItemGroupSummaryData | null>(null);
 
   // Load options for dropdowns
   useEffect(() => {
@@ -273,6 +318,10 @@ export function PrintEditor() {
           .select("vendor_id, vendor_name")
           .order("vendor_name", { ascending: true });
         setVendorOptions(data || []);
+      } else if (documentType === "daily_in_out") {
+        // No options needed for daily in/out - uses date picker
+      } else if (documentType === "item_group_summary") {
+        // No options needed for item group summary - fetches all items
       }
     };
 
@@ -282,9 +331,18 @@ export function PrintEditor() {
   }, [documentType]);
 
   const fetchRecord = async () => {
-    if (!recordId) {
-      toast.error("Please select a record ID");
-      return;
+    if (documentType === "daily_in_out") {
+      if (!selectedDate) {
+        toast.error("Please select a date");
+        return;
+      }
+    } else if (documentType === "item_group_summary") {
+      // No validation needed - fetches all items
+    } else {
+      if (!recordId) {
+        toast.error("Please select a record ID");
+        return;
+      }
     }
 
     setLoading(true);
@@ -301,6 +359,10 @@ export function PrintEditor() {
         await fetchItemData(Number(recordId), supabase);
       } else if (documentType === "vendor") {
         await fetchVendorData(Number(recordId), supabase);
+      } else if (documentType === "daily_in_out") {
+        await fetchDailyInOutData(selectedDate, supabase);
+      } else if (documentType === "item_group_summary") {
+        await fetchItemGroupSummaryData(supabase);
       }
 
       setDataLoaded(true);
@@ -458,7 +520,7 @@ export function PrintEditor() {
       
       if (serials) {
         serialsData = serials.filter((s) => 
-          s !== null && s !== undefined && typeof s === 'object' && 'issue_line_id' in s && typeof (s as any).issue_line_id === 'number'
+          s !== null && s !== undefined && typeof s === 'object' && 'issue_line_id' in s && typeof (s as { issue_line_id?: unknown }).issue_line_id === 'number'
         ) as Array<{ issue_line_id: number; item_serials: { serial_id: number; serial_number: string } | { serial_id: number; serial_number: string }[] | null }>;
       }
     }
@@ -549,8 +611,7 @@ export function PrintEditor() {
       projectName = projectData?.project_name ?? null;
     }
 
-    type TempIssueLine = { temp_issue_line_id: number; part_number: string; project_code: number | null; quantity: number | null; returned_quantity: number | null };
-    type TempItemData = { part_number: string; description: string | null; uom: string | null };
+    // Types defined at module level or used inline below
     
     const partNumbers = Array.from(new Set((linesData || []).map((l) => l.part_number).filter((pn): pn is string => !!pn)));
     const itemDetails: Record<string, { description: string | null; uom: string | null }> = {};
@@ -706,6 +767,437 @@ export function PrintEditor() {
     });
   };
 
+  const fetchDailyInOutData = async (date: string, supabase: SupabaseClient) => {
+    // Convert date to start and end of day in UTC
+    const startDate = new Date(date);
+    startDate.setHours(0, 0, 0, 0);
+    const endDate = new Date(date);
+    endDate.setHours(23, 59, 59, 999);
+
+    // Fetch issues for the date - exclude reversed issues
+    const { data: issuesHeaders, error: issuesError } = await supabase
+      .from("issues_headers")
+      .select(`
+        issue_id,
+        ogp_number,
+        project_code,
+        notes,
+        is_reversed,
+        projects:projects!project_code (
+          project_name
+        )
+      `)
+      .eq("issue_date", date)
+      .or("is_reversed.is.null,is_reversed.eq.false")
+      .order("issue_id", { ascending: true });
+
+    if (issuesError) throw issuesError;
+
+    // Fetch issue lines
+    const issueIds = (issuesHeaders || []).map(h => h.issue_id);
+    let issuesLines: Array<{
+      issue_id: number;
+      item_id: number;
+      quantity: number;
+      items?: { part_number: string; description: string } | { part_number: string; description: string }[] | null;
+      issues_headers?: {
+        ogp_number: string | null;
+        project_code: string | null;
+        notes: string | null;
+        projects?: { project_name: string } | { project_name: string }[] | null;
+      } | null;
+      }> = [];
+
+    if (issueIds.length > 0) {
+      const { data: linesData, error: linesError } = await supabase
+        .from("issues_lines")
+        .select(`
+          issue_id,
+          item_id,
+          quantity,
+          items:items!item_id (
+            part_number,
+            description,
+            item_group_id,
+            item_groups:item_groups!item_group_id (
+              name
+            )
+          ),
+          issues_headers:issues_headers!inner (
+            ogp_number,
+            project_code,
+            notes,
+            projects:projects!project_code (
+              project_name
+            )
+          )
+        `)
+        .in("issue_id", issueIds);
+
+      if (linesError) throw linesError;
+      issuesLines = (linesData || []) as unknown as Array<{
+        issue_id: number;
+        item_id: number;
+        quantity: number;
+        items?: { 
+          part_number: string; 
+          description: string;
+          item_group_id: number | null;
+          item_groups?: { name: string } | { name: string }[] | null;
+        } | { 
+          part_number: string; 
+          description: string;
+          item_group_id: number | null;
+          item_groups?: { name: string } | { name: string }[] | null;
+        }[] | null;
+        issues_headers?: {
+          ogp_number: string | null;
+          project_code: string | null;
+          notes: string | null;
+          projects?: { project_name: string } | { project_name: string }[] | null;
+        } | null;
+      }>;
+    }
+
+    // Fetch receipts for the date (using created_at timestamp)
+    // Exclude TRANSFER receipts
+    const { data: receiptsHeaders, error: receiptsError } = await supabase
+      .from("receipt_headers")
+      .select(`
+        receipt_id,
+        igp_number,
+        project_code,
+        po_type,
+        projects:projects!project_code (
+          project_name
+        )
+      `)
+      .gte("created_at", startDate.toISOString())
+      .lte("created_at", endDate.toISOString())
+      .neq("po_type", "TRANSFER")
+      .order("receipt_id", { ascending: true });
+
+    if (receiptsError) throw receiptsError;
+
+    // Fetch receipt lines
+    const receiptIds = (receiptsHeaders || []).map(r => r.receipt_id);
+    let receiptsLines: Array<{
+      receipt_id: number;
+      item_id: number;
+      quantity: number;
+      items?: { part_number: string; description: string } | { part_number: string; description: string }[] | null;
+      receipt_headers?: {
+        igp_number: string | null;
+        project_code: string | null;
+        projects?: { project_name: string } | { project_name: string }[] | null;
+      } | null;
+    }> = [];
+
+    if (receiptIds.length > 0) {
+      const { data: linesData, error: linesError } = await supabase
+        .from("receipt_lines")
+        .select(`
+          receipt_id,
+          item_id,
+          quantity,
+          items:items!item_id (
+            part_number,
+            description,
+            item_group_id,
+            item_groups:item_groups!item_group_id (
+              name
+            )
+          ),
+          receipt_headers:receipt_headers!inner (
+            igp_number,
+            project_code,
+            projects:projects!project_code (
+              project_name
+            )
+          )
+        `)
+        .in("receipt_id", receiptIds);
+
+      if (linesError) throw linesError;
+      receiptsLines = (linesData || []) as unknown as Array<{
+        receipt_id: number;
+        item_id: number;
+        quantity: number;
+        items?: { 
+          part_number: string; 
+          description: string;
+          item_group_id: number | null;
+          item_groups?: { name: string } | { name: string }[] | null;
+        } | { 
+          part_number: string; 
+          description: string;
+          item_group_id: number | null;
+          item_groups?: { name: string } | { name: string }[] | null;
+        }[] | null;
+        receipt_headers?: {
+          igp_number: string | null;
+          project_code: string | null;
+          projects?: { project_name: string } | { project_name: string }[] | null;
+        } | null;
+      }>;
+    }
+
+    // Get transfer receipt items to identify transfer-related issues
+    // Transfer receipts have po_type = 'TRANSFER' and represent items moved between projects
+    // We need to exclude issues from SOURCE projects but include issues from DESTINATION projects
+    const { data: transferReceipts } = await supabase
+      .from("receipt_headers")
+      .select(`
+        receipt_id,
+        project_code
+      `)
+      .gte("created_at", startDate.toISOString())
+      .lte("created_at", endDate.toISOString())
+      .eq("po_type", "TRANSFER");
+
+    const transferReceiptIds = (transferReceipts || []).map(r => r.receipt_id);
+    // Map: part_number -> Map<quantity, Set<destination_project_codes>>
+    const transferItemsMap = new Map<string, Map<number, Set<string | null>>>();
+
+    if (transferReceiptIds.length > 0) {
+      const { data: transferLines } = await supabase
+        .from("receipt_lines")
+        .select(`
+          quantity,
+          receipt_id,
+          items:items!item_id (
+            part_number
+          ),
+          receipt_headers:receipt_headers!inner (
+            project_code
+          )
+        `)
+        .in("receipt_id", transferReceiptIds);
+
+      if (transferLines) {
+        transferLines.forEach((line) => {
+          const item = normalizeRelation(line.items);
+          const header = normalizeRelation(line.receipt_headers);
+          const partNumber = item?.part_number || "";
+          const destinationProjectCode = header?.project_code ?? null;
+          
+          if (partNumber) {
+            if (!transferItemsMap.has(partNumber)) {
+              transferItemsMap.set(partNumber, new Map());
+            }
+            const quantityMap = transferItemsMap.get(partNumber)!;
+            if (!quantityMap.has(line.quantity)) {
+              quantityMap.set(line.quantity, new Set());
+            }
+            quantityMap.get(line.quantity)!.add(String(destinationProjectCode));
+          }
+        });
+      }
+    }
+
+    // Map issues data - exclude issues that are part of transfers (have transfer notes or from source projects)
+    const issues = issuesLines
+      .map((line) => {
+        const header = normalizeRelation(line.issues_headers);
+        const project = normalizeRelation(header?.projects);
+        const item = normalizeRelation(line.items) as { 
+          part_number: string; 
+          description: string;
+          item_group_id: number | null;
+          item_groups?: { name: string } | { name: string }[] | null;
+        } | null;
+        const itemGroup = normalizeRelation(item?.item_groups);
+        const partNumber = item?.part_number || "";
+        const description = item?.description?.trim() || null;
+        return {
+          issue_id: line.issue_id,
+          ogp_number: header?.ogp_number ?? null,
+          part_number: partNumber,
+          description: description,
+          project_name: project?.project_name ?? null,
+          project_code: header?.project_code ?? null,
+          quantity: line.quantity,
+          notes: header?.notes ?? null,
+          item_group_id: item?.item_group_id ?? null,
+          item_group_name: itemGroup?.name ?? null,
+        };
+      })
+      .filter((issue) => {
+        // Exclude issues that are explicitly marked as transfers (check notes field)
+        if (issue.notes && issue.notes.toLowerCase().includes("transfer")) {
+          return false;
+        }
+        
+        // If this issue matches a transfer item, check if it's from the destination project
+        if (!issue.part_number) return true;
+        
+        const quantityMap = transferItemsMap.get(issue.part_number);
+        if (!quantityMap) return true; // Not a transfer item, include it
+        
+        const destinationProjects = quantityMap.get(issue.quantity);
+        if (!destinationProjects) return true; // Not matching quantity, include it
+        
+        // If issue is from a destination project, include it (item transferred in and then issued)
+        // If issue is from a different project, exclude it (item being transferred out)
+        const issueProjectCode = String(issue.project_code ?? null);
+        return destinationProjects.has(issueProjectCode);
+      });
+
+    // Map receipts data - already filtered by po_type != 'TRANSFER' in query
+    const receipts = receiptsLines.map((line) => {
+      const header = normalizeRelation(line.receipt_headers);
+      const project = normalizeRelation(header?.projects);
+      const item = normalizeRelation(line.items) as { 
+        part_number: string; 
+        description: string;
+        item_group_id: number | null;
+        item_groups?: { name: string } | { name: string }[] | null;
+      } | null;
+      const itemGroup = normalizeRelation(item?.item_groups);
+      const partNumber = item?.part_number || "";
+      const description = item?.description?.trim() || null;
+      return {
+        receipt_id: line.receipt_id,
+        igp_number: header?.igp_number ?? null,
+        part_number: partNumber,
+        description: description,
+        project_name: project?.project_name ?? null,
+        quantity: line.quantity,
+        item_group_id: item?.item_group_id ?? null,
+        item_group_name: itemGroup?.name ?? null,
+      };
+    });
+
+    // Calculate summary: Group by item_group and part_number, sum quantities across projects
+    const summaryMap = new Map<string, {
+      item_group_id: number | null;
+      item_group_name: string | null;
+      part_number: string;
+      description: string | null;
+      total_quantity: number;
+    }>();
+
+    // Process issues
+    issues.forEach((issue) => {
+      const key = `${issue.item_group_id ?? 'null'}_${issue.part_number}`;
+      const existing = summaryMap.get(key);
+      if (existing) {
+        existing.total_quantity += issue.quantity;
+      } else {
+        summaryMap.set(key, {
+          item_group_id: issue.item_group_id,
+          item_group_name: issue.item_group_name,
+          part_number: issue.part_number,
+          description: issue.description,
+          total_quantity: issue.quantity,
+        });
+      }
+    });
+
+    // Process receipts
+    receipts.forEach((receipt) => {
+      const key = `${receipt.item_group_id ?? 'null'}_${receipt.part_number}`;
+      const existing = summaryMap.get(key);
+      if (existing) {
+        existing.total_quantity += receipt.quantity;
+      } else {
+        summaryMap.set(key, {
+          item_group_id: receipt.item_group_id,
+          item_group_name: receipt.item_group_name,
+          part_number: receipt.part_number,
+          description: receipt.description,
+          total_quantity: receipt.quantity,
+        });
+      }
+    });
+
+    // Convert map to array and sort by item_group_name, then part_number
+    const summary = Array.from(summaryMap.values()).sort((a, b) => {
+      // Sort by item_group_name (nulls last), then by part_number
+      const groupA = a.item_group_name || '';
+      const groupB = b.item_group_name || '';
+      if (groupA !== groupB) {
+        if (!a.item_group_name && b.item_group_name) return 1;
+        if (a.item_group_name && !b.item_group_name) return -1;
+        return groupA.localeCompare(groupB);
+      }
+      return a.part_number.localeCompare(b.part_number);
+    });
+
+    setDailyInOutData({
+      date,
+      issues,
+      receipts,
+      summary,
+    });
+  };
+
+  const fetchItemGroupSummaryData = async (supabase: SupabaseClient) => {
+    // Fetch all items with their item groups
+    const { data: itemsData, error: itemsError } = await supabase
+      .from("items")
+      .select(`
+        part_number,
+        description,
+        quantity,
+        item_group_id,
+        item_groups:item_groups!item_group_id (
+          name
+        )
+      `)
+      .order("part_number", { ascending: true });
+
+    if (itemsError) throw itemsError;
+
+    // Group by item_group_id and part_number, sum quantities
+    const summaryMap = new Map<string, {
+      item_group_id: number | null;
+      item_group_name: string | null;
+      part_number: string;
+      description: string | null;
+      total_quantity: number;
+    }>();
+
+    (itemsData || []).forEach((item) => {
+      const itemGroup = normalizeRelation(item.item_groups);
+      const partNumber = item.part_number || "";
+      const description = item.description?.trim() || null;
+      const quantity = item.quantity || 0;
+      const itemGroupId = item.item_group_id ?? null;
+      const itemGroupName = itemGroup?.name ?? null;
+
+      // Key: item_group_id_part_number
+      const key = `${itemGroupId ?? 'null'}_${partNumber}`;
+      const existing = summaryMap.get(key);
+      
+      if (existing) {
+        existing.total_quantity += quantity;
+      } else {
+        summaryMap.set(key, {
+          item_group_id: itemGroupId,
+          item_group_name: itemGroupName,
+          part_number: partNumber,
+          description: description,
+          total_quantity: quantity,
+        });
+      }
+    });
+
+    // Convert map to array and sort by item_group_name, then part_number
+    const summary = Array.from(summaryMap.values()).sort((a, b) => {
+      const groupA = a.item_group_name || '';
+      const groupB = b.item_group_name || '';
+      if (groupA !== groupB) {
+        if (!a.item_group_name && b.item_group_name) return 1;
+        if (a.item_group_name && !b.item_group_name) return -1;
+        return groupA.localeCompare(groupB);
+      }
+      return a.part_number.localeCompare(b.part_number);
+    });
+
+    setItemGroupSummaryData({ summary });
+  };
+
   const fetchVendorData = async (vendorId: number, supabase: SupabaseClient) => {
     const { data: vendorData, error: vendorError } = await supabase
       .from("vendors")
@@ -787,6 +1279,10 @@ export function PrintEditor() {
         printItemWithCustomData(itemData);
       } else if (documentType === "vendor" && vendorData) {
         printVendorWithCustomData(vendorData);
+      } else if (documentType === "daily_in_out" && dailyInOutData) {
+        printDailyInOutWithCustomData(dailyInOutData);
+      } else if (documentType === "item_group_summary" && itemGroupSummaryData) {
+        printItemGroupSummaryWithCustomData(itemGroupSummaryData);
       } else {
         toast.error("No data loaded. Please fetch a record first.");
       }
@@ -827,6 +1323,20 @@ export function PrintEditor() {
 
   const printVendorWithCustomData = (data: VendorData) => {
     const printHTML = generateVendorHTML(data);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
+  };
+
+  const printDailyInOutWithCustomData = (data: DailyInOutData) => {
+    const printHTML = generateDailyInOutHTML(data);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
+  };
+
+  const printItemGroupSummaryWithCustomData = (data: ItemGroupSummaryData) => {
+    const printHTML = generateItemGroupSummaryHTML(data);
     openPrintWindow(printHTML, (error) => {
       toast.error(error);
     });
@@ -877,18 +1387,73 @@ export function PrintEditor() {
                     Vendor Items
                   </div>
                 </SelectItem>
+                <SelectItem value="daily_in_out">
+                  <div className="flex items-center gap-2">
+                    <FileText className="h-4 w-4" />
+                    Daily In/Out Report
+                  </div>
+                </SelectItem>
+                <SelectItem value="item_group_summary">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4" />
+                    Item Group Summary
+                  </div>
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          {/* Record Selection */}
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <Label>Load Existing Record</Label>
-              <Select value={recordId} onValueChange={setRecordId}>
-                <SelectTrigger>
-                  <SelectValue placeholder={`Select ${documentType === "receipt" ? "Receipt ID" : documentType === "issue" ? "Issue ID" : documentType === "temp_issue" ? "Temp Issue ID" : documentType === "item" ? "Item" : "Vendor"}`} />
-                </SelectTrigger>
+          {/* Record Selection or Date Selection */}
+          {documentType === "daily_in_out" ? (
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <Label>Select Date</Label>
+                <Input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                />
+              </div>
+              <div className="flex items-end">
+                <Button onClick={fetchRecord} disabled={loading || !selectedDate}>
+                  {loading ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                      Loading...
+                    </>
+                  ) : (
+                    <>
+                      <Search className="h-4 w-4 mr-2" />
+                      Fetch
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          ) : documentType === "item_group_summary" ? (
+            <div className="flex items-end">
+              <Button onClick={fetchRecord} disabled={loading}>
+                {loading ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  <>
+                    <Search className="h-4 w-4 mr-2" />
+                    Fetch All Items
+                  </>
+                )}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <Label>Load Existing Record</Label>
+                <Select value={recordId} onValueChange={setRecordId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder={`Select ${documentType === "receipt" ? "Receipt ID" : documentType === "issue" ? "Issue ID" : documentType === "temp_issue" ? "Temp Issue ID" : documentType === "item" ? "Item" : "Vendor"}`} />
+                  </SelectTrigger>
                 <SelectContent>
                   {documentType === "receipt" && receiptOptions.map((opt) => (
                     <SelectItem key={opt.receipt_id} value={String(opt.receipt_id)}>
@@ -934,6 +1499,7 @@ export function PrintEditor() {
               </Button>
             </div>
           </div>
+          )}
         </div>
 
         {/* Editor Content */}
@@ -959,6 +1525,12 @@ export function PrintEditor() {
               )}
               {documentType === "vendor" && vendorData && (
                 <VendorEditor data={vendorData} onChange={setVendorData} />
+              )}
+              {documentType === "daily_in_out" && dailyInOutData && (
+                <DailyInOutEditor data={dailyInOutData} onChange={setDailyInOutData} />
+              )}
+              {documentType === "item_group_summary" && itemGroupSummaryData && (
+                <ItemGroupSummaryEditor data={itemGroupSummaryData} onChange={setItemGroupSummaryData} />
               )}
             </TabsContent>
 
@@ -1681,6 +2253,243 @@ function VendorEditor({ data, onChange }: { data: VendorData; onChange: (data: V
               />
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DailyInOutEditor({ data, onChange }: { data: DailyInOutData; onChange: (data: DailyInOutData) => void }) {
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <Label>Date</Label>
+          <Input
+            type="date"
+            value={data.date}
+            onChange={(e) => onChange({ ...data, date: e.target.value })}
+          />
+        </div>
+      </div>
+
+      <div>
+        <Label className="text-lg font-semibold mb-4 block">Items Issued ({data.issues.length})</Label>
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[60px]">S/N</TableHead>
+                <TableHead>OGP Number</TableHead>
+                <TableHead>Part Number</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>Project Name</TableHead>
+                <TableHead className="text-right">Quantity</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.issues.length > 0 ? (
+                data.issues.map((issue, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell className="text-center">{idx + 1}</TableCell>
+                    <TableCell>{issue.ogp_number || '—'}</TableCell>
+                    <TableCell>{issue.part_number || '—'}</TableCell>
+                    <TableCell>{issue.description && issue.description.trim() ? issue.description : '—'}</TableCell>
+                    <TableCell>{issue.project_name || '—'}</TableCell>
+                    <TableCell className="text-right">{issue.quantity}</TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    No issues found for this date.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+
+      <div>
+        <Label className="text-lg font-semibold mb-4 block">Items Received ({data.receipts.length})</Label>
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[60px]">S/N</TableHead>
+                <TableHead>IGP Number</TableHead>
+                <TableHead>Part Number</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>Project Name</TableHead>
+                <TableHead className="text-right">Quantity</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.receipts.length > 0 ? (
+                data.receipts.map((receipt, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell className="text-center">{idx + 1}</TableCell>
+                    <TableCell>{receipt.igp_number || '—'}</TableCell>
+                    <TableCell>{receipt.part_number || '—'}</TableCell>
+                    <TableCell>{receipt.description && receipt.description.trim() ? receipt.description : '—'}</TableCell>
+                    <TableCell>{receipt.project_name || '—'}</TableCell>
+                    <TableCell className="text-right">{receipt.quantity}</TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    No receipts found for this date.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+
+      <div>
+        <Label className="text-lg font-semibold mb-4 block">Summary by Item Group ({data.summary.length})</Label>
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[60px]">S/N</TableHead>
+                <TableHead>Item Group</TableHead>
+                <TableHead>Part Number</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead className="text-right">Total Quantity</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.summary.length > 0 ? (
+                data.summary.map((item, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell className="text-center">{idx + 1}</TableCell>
+                    <TableCell>{item.item_group_name || '—'}</TableCell>
+                    <TableCell>{item.part_number || '—'}</TableCell>
+                    <TableCell>{item.description && item.description.trim() ? item.description : '—'}</TableCell>
+                    <TableCell className="text-right">{item.total_quantity}</TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                    No items found for this date.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ItemGroupSummaryEditor({ data }: { data: ItemGroupSummaryData; onChange: (data: ItemGroupSummaryData) => void }) {
+  const [selectedItemGroup, setSelectedItemGroup] = useState<string>("all");
+  const [itemGroups, setItemGroups] = useState<Array<{ item_group_id: number; name: string }>>([]);
+  const [, setLoadingGroups] = useState(false);
+
+  // Fetch item groups on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoadingGroups(true);
+        const supabase = await createClient();
+        const { data: groupsData, error } = await supabase
+          .from("item_groups")
+          .select("item_group_id, name")
+          .order("name", { ascending: true });
+        
+        if (error) throw error;
+        if (!cancelled) {
+          setItemGroups((groupsData || []) as Array<{ item_group_id: number; name: string }>);
+        }
+      } catch (error) {
+        console.error("Error fetching item groups:", error);
+      } finally {
+        if (!cancelled) {
+          setLoadingGroups(false);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Filter summary data based on selected item group
+  const filteredSummary = useMemo(() => {
+    if (selectedItemGroup === "all") {
+      return data.summary;
+    }
+    const groupId = selectedItemGroup === "null" ? null : Number(selectedItemGroup);
+    return data.summary.filter(item => {
+      if (groupId === null) {
+        return item.item_group_id === null;
+      }
+      return item.item_group_id === groupId;
+    });
+  }, [data.summary, selectedItemGroup]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <Label className="text-lg font-semibold">Item Group Summary ({filteredSummary.length})</Label>
+        <div className="flex items-center gap-2">
+          <Label htmlFor="item-group-filter" className="text-sm">Filter by Item Group:</Label>
+          <Select value={selectedItemGroup} onValueChange={setSelectedItemGroup}>
+            <SelectTrigger id="item-group-filter" className="w-[200px]">
+              <SelectValue placeholder="All Groups" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Groups</SelectItem>
+              <SelectItem value="null">No Group</SelectItem>
+              {itemGroups.map((group) => (
+                <SelectItem key={group.item_group_id} value={String(group.item_group_id)}>
+                  {group.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="rounded-md border">
+        <div className="max-h-[600px] overflow-y-auto">
+          <Table>
+            <TableHeader className="sticky top-0 bg-background z-10">
+              <TableRow>
+                <TableHead className="w-[60px]">S/N</TableHead>
+                <TableHead>Item Group</TableHead>
+                <TableHead>Part Number</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead className="text-right">Total Quantity</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredSummary.length > 0 ? (
+                filteredSummary.map((item, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell className="text-center">{idx + 1}</TableCell>
+                    <TableCell>{item.item_group_name || '—'}</TableCell>
+                    <TableCell>{item.part_number || '—'}</TableCell>
+                    <TableCell>{item.description && item.description.trim() ? item.description : '—'}</TableCell>
+                    <TableCell className="text-right">{item.total_quantity}</TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                    {selectedItemGroup === "all" 
+                      ? "No items found." 
+                      : "No items found for the selected item group."}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
         </div>
       </div>
     </div>
@@ -2743,6 +3552,423 @@ function generateVendorHTML(data: VendorData): string {
         <div class="footer">
           <p>Total Items: ${data.items.length}</p>
           <p>Total Quantity: ${data.items.reduce((sum, item) => sum + item.quantity, 0)}</p>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+function generateDailyInOutHTML(data: DailyInOutData): string {
+  const formattedDate = new Date(data.date).toLocaleDateString('en-GB', { 
+    day: '2-digit', 
+    month: 'short', 
+    year: 'numeric' 
+  });
+  
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Daily In/Out Report - ${formattedDate}</title>
+        <style>
+          @media print {
+            @page {
+              margin: 1cm;
+              size: A4;
+            }
+            body {
+              margin: 0;
+              padding: 0;
+            }
+            .no-print {
+              display: none;
+            }
+          }
+          * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+          }
+          body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            color: #000;
+            background: #fff;
+          }
+          .header {
+            text-align: center;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #000;
+            padding-bottom: 15px;
+          }
+          .header h1 {
+            font-size: 24px;
+            margin-bottom: 10px;
+            font-weight: bold;
+          }
+          .header .date {
+            font-size: 16px;
+            color: #666;
+          }
+          .section {
+            margin-bottom: 40px;
+            page-break-inside: avoid;
+          }
+          .section-title {
+            font-size: 18px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #000;
+            color: #333;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+            font-size: 12px;
+          }
+          thead {
+            background: #333;
+            color: #fff;
+          }
+          th {
+            padding: 10px 8px;
+            text-align: left;
+            font-weight: bold;
+            border: 1px solid #000;
+          }
+          td {
+            padding: 8px;
+            border: 1px solid #000;
+          }
+          tbody tr:nth-child(even) {
+            background: #f9f9f9;
+          }
+          .text-right {
+            text-align: right;
+          }
+          .text-center {
+            text-align: center;
+          }
+          .s-no {
+            width: 5%;
+            text-align: center;
+          }
+          .ogp-igp {
+            width: 12%;
+          }
+          .part-number {
+            width: 15%;
+          }
+          .description {
+            width: 25%;
+          }
+          .project-name {
+            width: 20%;
+          }
+          .quantity {
+            width: 13%;
+            text-align: right;
+          }
+          .summary {
+            margin-top: 30px;
+            padding: 15px;
+            background: #f5f5f5;
+            border-radius: 5px;
+            font-size: 14px;
+          }
+          .summary-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+          }
+          .summary-label {
+            font-weight: bold;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>Daily In/Out Report</h1>
+          <div class="date">Date: ${formattedDate}</div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Items Issued</div>
+          <table>
+            <thead>
+              <tr>
+                <th class="s-no">S/N</th>
+                <th class="ogp-igp">OGP Number</th>
+                <th class="part-number">Part Number</th>
+                <th class="description">Description</th>
+                <th class="project-name">Project Name</th>
+                <th class="quantity">Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.issues.length > 0 
+                ? data.issues.map((issue, index) => `
+                  <tr>
+                    <td class="text-center">${index + 1}</td>
+                    <td>${issue.ogp_number || '—'}</td>
+                    <td>${issue.part_number || '—'}</td>
+                    <td>${issue.description && issue.description.trim() ? issue.description : '—'}</td>
+                    <td>${issue.project_name || '—'}</td>
+                    <td class="text-right">${issue.quantity}</td>
+                  </tr>
+                `).join('')
+                : `<tr><td colspan="6" class="text-center" style="padding: 20px;">No issues found for this date.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Items Received</div>
+          <table>
+            <thead>
+              <tr>
+                <th class="s-no">S/N</th>
+                <th class="ogp-igp">IGP Number</th>
+                <th class="part-number">Part Number</th>
+                <th class="description">Description</th>
+                <th class="project-name">Project Name</th>
+                <th class="quantity">Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.receipts.length > 0 
+                ? data.receipts.map((receipt, index) => `
+                  <tr>
+                    <td class="text-center">${index + 1}</td>
+                    <td>${receipt.igp_number || '—'}</td>
+                    <td>${receipt.part_number || '—'}</td>
+                    <td>${receipt.description && receipt.description.trim() ? receipt.description : '—'}</td>
+                    <td>${receipt.project_name || '—'}</td>
+                    <td class="text-right">${receipt.quantity}</td>
+                  </tr>
+                `).join('')
+                : `<tr><td colspan="6" class="text-center" style="padding: 20px;">No receipts found for this date.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Summary by Item Group</div>
+          <table>
+            <thead>
+              <tr>
+                <th class="s-no">S/N</th>
+                <th class="part-number">Item Group</th>
+                <th class="part-number">Part Number</th>
+                <th class="description">Description</th>
+                <th class="quantity">Total Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.summary.length > 0 
+                ? data.summary.map((item, index) => `
+                  <tr>
+                    <td class="text-center">${index + 1}</td>
+                    <td>${item.item_group_name || '—'}</td>
+                    <td>${item.part_number || '—'}</td>
+                    <td>${item.description && item.description.trim() ? item.description : '—'}</td>
+                    <td class="text-right">${item.total_quantity}</td>
+                  </tr>
+                `).join('')
+                : `<tr><td colspan="5" class="text-center" style="padding: 20px;">No items found for this date.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="summary">
+          <div class="summary-row">
+            <span class="summary-label">Total Issues:</span>
+            <span>${data.issues.length}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Total Issue Quantity:</span>
+            <span>${data.issues.reduce((sum, issue) => sum + issue.quantity, 0)}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Total Receipts:</span>
+            <span>${data.receipts.length}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Total Receipt Quantity:</span>
+            <span>${data.receipts.reduce((sum, receipt) => sum + receipt.quantity, 0)}</span>
+          </div>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+function generateItemGroupSummaryHTML(data: ItemGroupSummaryData): string {
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Item Group Summary</title>
+        <style>
+          @media print {
+            @page {
+              margin: 1cm;
+              size: A4;
+            }
+            body {
+              margin: 0;
+              padding: 0;
+            }
+            .no-print {
+              display: none;
+            }
+          }
+          * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+          }
+          body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            color: #000;
+            background: #fff;
+          }
+          .header {
+            text-align: center;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #000;
+            padding-bottom: 15px;
+          }
+          .header h1 {
+            font-size: 24px;
+            margin-bottom: 10px;
+            font-weight: bold;
+          }
+          .section {
+            margin-bottom: 40px;
+            page-break-inside: avoid;
+          }
+          .section-title {
+            font-size: 18px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #000;
+            color: #333;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+            font-size: 12px;
+          }
+          thead {
+            background: #333;
+            color: #fff;
+          }
+          th {
+            padding: 10px 8px;
+            text-align: left;
+            font-weight: bold;
+            border: 1px solid #000;
+          }
+          td {
+            padding: 8px;
+            border: 1px solid #000;
+          }
+          tbody tr:nth-child(even) {
+            background: #f9f9f9;
+          }
+          .text-right {
+            text-align: right;
+          }
+          .text-center {
+            text-align: center;
+          }
+          .s-no {
+            width: 5%;
+            text-align: center;
+          }
+          .item-group {
+            width: 20%;
+          }
+          .part-number {
+            width: 20%;
+          }
+          .description {
+            width: 40%;
+          }
+          .quantity {
+            width: 15%;
+            text-align: right;
+          }
+          .summary {
+            margin-top: 30px;
+            padding: 15px;
+            background: #f5f5f5;
+            border-radius: 5px;
+            font-size: 14px;
+          }
+          .summary-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+          }
+          .summary-label {
+            font-weight: bold;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>Item Group Summary</h1>
+          <div class="date">All Items Grouped by Item Group</div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Items by Item Group</div>
+          <table>
+            <thead>
+              <tr>
+                <th class="s-no">S/N</th>
+                <th class="item-group">Item Group</th>
+                <th class="part-number">Part Number</th>
+                <th class="description">Description</th>
+                <th class="quantity">Total Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.summary.length > 0 
+                ? data.summary.map((item, index) => `
+                  <tr>
+                    <td class="text-center">${index + 1}</td>
+                    <td>${item.item_group_name || '—'}</td>
+                    <td>${item.part_number || '—'}</td>
+                    <td>${item.description && item.description.trim() ? item.description : '—'}</td>
+                    <td class="text-right">${item.total_quantity}</td>
+                  </tr>
+                `).join('')
+                : `<tr><td colspan="5" class="text-center" style="padding: 20px;">No items found.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="summary">
+          <div class="summary-row">
+            <span class="summary-label">Total Items:</span>
+            <span>${data.summary.length}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Total Quantity:</span>
+            <span>${data.summary.reduce((sum, item) => sum + item.total_quantity, 0)}</span>
+          </div>
         </div>
       </body>
     </html>

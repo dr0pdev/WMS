@@ -148,7 +148,7 @@ export function MoveItemModal({
       if (sourceError) throw sourceError;
 
       let targetItemId: number;
-      let sourceItemId: number = sourceItem.id;
+      const sourceItemId: number = sourceItem.id;
 
       if (quantityToMove === item.quantity) {
         // Moving all quantity - check if item already exists in target project

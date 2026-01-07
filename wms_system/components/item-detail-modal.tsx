@@ -209,7 +209,7 @@ export function ItemDetailModal({ open, onClose, partNumber }: ItemDetailModalPr
         if (receiptError) throw receiptError;
 
         if (!cancelled && receiptData) {
-          const receipts: ReceiptHistory[] = receiptData.map((r: any) => {
+          const receipts: ReceiptHistory[] = receiptData.map((r: { receipt_id: number; item_id: number; quantity: number; receipt_headers: { created_at: string; po_number: string | null; igp_number: string | null; project_code: string | null; vendors: { vendor_name: string } | { vendor_name: string }[] | null } | { created_at: string; po_number: string | null; igp_number: string | null; project_code: string | null; vendors: { vendor_name: string } | { vendor_name: string }[] | null }[] | null }) => {
             const header = Array.isArray(r.receipt_headers) ? r.receipt_headers[0] : r.receipt_headers;
             const vendor = Array.isArray(header?.vendors) ? header.vendors[0] : header?.vendors;
             // Find the item to get its project_code
@@ -250,7 +250,7 @@ export function ItemDetailModal({ open, onClose, partNumber }: ItemDetailModalPr
         if (issueError) throw issueError;
 
         if (!cancelled && issueData) {
-          const issues: IssueHistory[] = issueData.map((i: any) => {
+          const issues: IssueHistory[] = issueData.map((i: { issue_id: number; item_id: number; quantity: number; issues_headers: { issue_date: string; ogp_number: string | null; dc_number: string | null; project_code: string | null; projects: { project_name: string } | { project_name: string }[] | null } | { issue_date: string; ogp_number: string | null; dc_number: string | null; project_code: string | null; projects: { project_name: string } | { project_name: string }[] | null }[] | null }) => {
             const header = Array.isArray(i.issues_headers) ? i.issues_headers[0] : i.issues_headers;
             const project = Array.isArray(header?.projects) ? header.projects[0] : header?.projects;
             // Find the item to get its project_code
