@@ -66,6 +66,7 @@ export default function ItemsPage() {
   const [bulkUom, setBulkUom] = useState("");
   const [bulkProjectCode, setBulkProjectCode] = useState("");
   const [bulkItemGroupName, setBulkItemGroupName] = useState("");
+  const [bulkLocation, setBulkLocation] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [quantityEdits, setQuantityEdits] = useState<Record<number, string>>({});
@@ -177,7 +178,15 @@ export default function ItemsPage() {
 
   useEffect(() => {
     // Initialize quantity edit values from loaded items when opening modal or when items refresh
-    if (!showBulkModal) return;
+    if (!showBulkModal) {
+      // Reset bulk fields when modal closes
+      setBulkUom("");
+      setBulkProjectCode("");
+      setBulkItemGroupName("");
+      setBulkLocation("");
+      setBulkError(null);
+      return;
+    }
     const next: Record<number, string> = {};
     for (const it of items) {
       next[it.id] = String(it.quantity ?? 0);
@@ -188,6 +197,42 @@ export default function ItemsPage() {
   const handleItemAdded = useCallback(() => {
     fetchItems();
   }, [fetchItems]);
+
+  // Helper function to get filtered items for bulk operations (reuses existing filteredItems when possible)
+  const getBulkFilteredItems = useCallback(() => {
+    // Use the same filter logic as filteredItems but with non-debounced values for immediate feedback
+    return items.filter((item) => {
+      const partMatch = !filterPart || 
+        item.part_number.toLowerCase().includes(filterPart.toLowerCase());
+      const descMatch = !filterDesc || 
+        item.description.toLowerCase().includes(filterDesc.toLowerCase());
+      const groupMatch = !filterGroup || 
+        (item.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase());
+      const projectMatch = !filterProject || 
+        (item.project_code ? String(item.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "");
+      const locationMatch = !filterLocation || 
+        (item.item_location || "").toLowerCase().includes(filterLocation.toLowerCase());
+      const uomMatch = !filterUom || 
+        item.uom.toLowerCase().includes(filterUom.toLowerCase());
+      
+      const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
+      const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
+      const qtyMatch = item.quantity >= min && item.quantity <= max;
+      
+      return partMatch && descMatch && groupMatch && projectMatch && locationMatch && uomMatch && qtyMatch;
+    });
+  }, [items, filterPart, filterDesc, filterGroup, filterProject, filterLocation, filterUom, filterQtyMin, filterQtyMax]);
+
+  // Helper function to get target items (selected if any, otherwise all filtered)
+  const getBulkTargetItems = useCallback((filtered: typeof items) => {
+    const selectedItems = filtered.filter((it) => selected[it.id]);
+    return selectedItems.length > 0 ? selectedItems : filtered;
+  }, [selected]);
+
+  // Memoized item group lookup map for faster access
+  const itemGroupMap = useMemo(() => {
+    return new Map(itemGroups.map(g => [g.name, g.item_group_id]));
+  }, [itemGroups]);
 
   // Memoized filtered items with single-pass filtering (optimized)
   const filteredItems = useMemo(() => {
@@ -406,7 +451,7 @@ export default function ItemsPage() {
                         <div className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{bulkError}</div>
                       )}
                       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full md:max-w-2xl">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full md:max-w-4xl">
                           <select
                             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                             value={bulkItemGroupName}
@@ -428,6 +473,7 @@ export default function ItemsPage() {
                             ))}
                           </select>
                           <Input placeholder="Set UOM…" value={bulkUom} onChange={(e) => setBulkUom(e.target.value)} />
+                          <Input placeholder="Set Location…" value={bulkLocation} onChange={(e) => setBulkLocation(e.target.value)} />
                         </div>
                         <div className="flex gap-2">
                           <Button
@@ -435,45 +481,67 @@ export default function ItemsPage() {
                             onClick={async () => {
                               try {
                                 setBulkError(null);
-                                const filtered = items
-                                  .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
-                                  .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
-                                  .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                  .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
-                                  .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
-                                  .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
-                                  .filter((it) => {
-                                    const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
-                                    const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
-                                    return it.quantity >= min && it.quantity <= max;
-                                  });
-                                const targets = filtered.filter((it) => selected[it.id]).length
-                                  ? filtered.filter((it) => selected[it.id])
-                                  : filtered;
-                                if (targets.length === 0) return;
-                                const supabase = await createClient();
-                                const updatePayload: Record<string, string | number> = {};
-                                if (bulkUom.trim()) updatePayload.uom = bulkUom.trim();
-                                if (bulkProjectCode) updatePayload.project_code = bulkProjectCode;
-                                if (bulkItemGroupName) {
-                                  const g = itemGroups.find((x) => x.name === bulkItemGroupName);
-                                  if (!g) { setBulkError("Select a valid item group"); return; }
-                                  updatePayload.item_group_id = g.item_group_id;
+                                
+                                // Get filtered and target items using helper functions
+                                const filtered = getBulkFilteredItems();
+                                const targets = getBulkTargetItems(filtered);
+                                
+                                if (targets.length === 0) {
+                                  setBulkError("No items selected or filtered");
+                                  return;
                                 }
-                                if (Object.keys(updatePayload).length === 0) { setBulkError("Choose at least one field to set"); return; }
+
+                                // Build update payload efficiently
+                                const updatePayload: Record<string, string | number | null> = {};
+                                const bulkUomTrimmed = bulkUom.trim();
+                                const bulkLocationTrimmed = bulkLocation.trim();
+                                
+                                if (bulkUomTrimmed) updatePayload.uom = bulkUomTrimmed;
+                                if (bulkProjectCode) updatePayload.project_code = bulkProjectCode;
+                                if (bulkLocationTrimmed) updatePayload.item_location = bulkLocationTrimmed;
+                                if (bulkItemGroupName) {
+                                  const itemGroupId = itemGroupMap.get(bulkItemGroupName);
+                                  if (itemGroupId === undefined) {
+                                    setBulkError("Select a valid item group");
+                                    return;
+                                  }
+                                  updatePayload.item_group_id = itemGroupId;
+                                }
+                                
+                                if (Object.keys(updatePayload).length === 0) {
+                                  setBulkError("Choose at least one field to set");
+                                  return;
+                                }
+
                                 setBulkBusy(true);
+                                const supabase = await createClient();
                                 const itemIds = targets.map((t) => t.id);
+                                
                                 const { error: updError } = await supabase
                                   .from("items")
                                   .update(updatePayload)
                                   .in("id", itemIds);
-                                if (updError) { setBulkError(updError.message || "Failed to apply changes"); setBulkBusy(false); toast.error(updError.message || "Failed to apply changes"); return; }
+                                
+                                if (updError) {
+                                  setBulkError(updError.message || "Failed to apply changes");
+                                  toast.error(updError.message || "Failed to apply changes");
+                                  setBulkBusy(false);
+                                  return;
+                                }
+                                
                                 await fetchItems();
                                 toast.success("Bulk field updates applied");
+                                
+                                // Clear bulk fields after successful update
+                                setBulkUom("");
+                                setBulkProjectCode("");
+                                setBulkItemGroupName("");
+                                setBulkLocation("");
                                 setBulkBusy(false);
                               } catch (e: unknown) {
-                                setBulkError(e instanceof Error ? e.message : "Unexpected error");
-                                toast.error(e instanceof Error ? e.message : "Unexpected error");
+                                const errorMessage = e instanceof Error ? e.message : "Unexpected error";
+                                setBulkError(errorMessage);
+                                toast.error(errorMessage);
                                 setBulkBusy(false);
                               }
                             }}
@@ -489,50 +557,80 @@ export default function ItemsPage() {
                             try {
                               setBulkError(null);
                               setBulkBusy(true);
-                              const filtered = items
-                                .filter((it) => it.part_number.toLowerCase().includes(filterPart.toLowerCase()))
-                                .filter((it) => it.description.toLowerCase().includes(filterDesc.toLowerCase()))
-                                .filter((it) => (it.item_groups?.name || "").toLowerCase().includes(filterGroup.toLowerCase()))
-                                .filter((it) => it.project_code ? String(it.project_code).toLowerCase().includes(filterProject.toLowerCase()) : filterProject === "")
-                                .filter((it) => (it.item_location || "").toLowerCase().includes(filterLocation.toLowerCase()))
-                                .filter((it) => it.uom.toLowerCase().includes(filterUom.toLowerCase()))
-                                .filter((it) => {
-                                  const min = filterQtyMin !== "" ? Number(filterQtyMin) : -Infinity;
-                                  const max = filterQtyMax !== "" ? Number(filterQtyMax) : Infinity;
-                                  return it.quantity >= min && it.quantity <= max;
-                                });
-                              const targets = filtered.filter((it) => selected[it.id]).length
-                                ? filtered.filter((it) => selected[it.id])
-                                : filtered;
+                              
+                              // Get filtered and target items using helper functions
+                              const filtered = getBulkFilteredItems();
+                              const targets = getBulkTargetItems(filtered);
+                              
+                              // Prepare updates - filter out unchanged quantities and validate
+                              const validationErrors: string[] = [];
                               const updates = targets
-                                .map((t) => ({
-                                  id: t.id,
-                                  part_number: t.part_number,
-                                  newQtyStr: quantityEdits[t.id],
-                                  currentQty: t.quantity,
-                                }))
-                                .filter((u) => u.newQtyStr !== undefined && u.newQtyStr !== null && String(u.currentQty) !== String(u.newQtyStr));
-                              if (updates.length === 0) { setBulkBusy(false); return; }
-                              // Validate all
-                              for (const u of updates) {
-                                const v = Number(u.newQtyStr);
-                                if (Number.isNaN(v) || v < 0) {
-                                  setBulkError("Quantities must be non-negative numbers");
-                                  setBulkBusy(false);
-                                  return;
+                                .map((t) => {
+                                  const newQtyStr = quantityEdits[t.id];
+                                  const currentQty = t.quantity;
+                                  
+                                  // Skip if no change or invalid edit value
+                                  if (newQtyStr === undefined || newQtyStr === null || String(currentQty) === String(newQtyStr)) {
+                                    return null;
+                                  }
+                                  
+                                  const newQty = Number(newQtyStr);
+                                  
+                                  // Validate quantity
+                                  if (Number.isNaN(newQty) || newQty < 0) {
+                                    validationErrors.push(t.part_number);
+                                    return null;
+                                  }
+                                  
+                                  return { id: t.id, quantity: newQty };
+                                })
+                                .filter((u): u is { id: number; quantity: number } => u !== null);
+                              
+                              // Check for validation errors
+                              if (validationErrors.length > 0) {
+                                setBulkError(`Invalid quantities for: ${validationErrors.slice(0, 3).join(', ')}${validationErrors.length > 3 ? '...' : ''}`);
+                                setBulkBusy(false);
+                                return;
+                              }
+                              
+                              if (updates.length === 0) {
+                                toast.info("No quantity changes to save");
+                                setBulkBusy(false);
+                                return;
+                              }
+                              
+                              // Batch update quantities efficiently
+                              const supabase = await createClient();
+                              
+                              // Update items in parallel batches for better performance
+                              // Limit concurrency to avoid overwhelming the database
+                              const BATCH_SIZE = 50;
+                              const batches: Array<typeof updates> = [];
+                              for (let i = 0; i < updates.length; i += BATCH_SIZE) {
+                                batches.push(updates.slice(i, i + BATCH_SIZE));
+                              }
+                              
+                              // Process batches sequentially, items within batch in parallel
+                              for (const batch of batches) {
+                                const results = await Promise.all(
+                                  batch.map((u) =>
+                                    supabase.from("items").update({ quantity: u.quantity }).eq("id", u.id)
+                                  )
+                                );
+                                
+                                // Check for errors
+                                const errors = results.filter(r => r.error);
+                                if (errors.length > 0) {
+                                  throw errors[0].error;
                                 }
                               }
-                              const supabase = await createClient();
-                              await Promise.all(
-                                updates.map((u) =>
-                                  supabase.from("items").update({ quantity: Number(u.newQtyStr) }).eq("id", u.id)
-                                )
-                              );
+                              
                               await fetchItems();
-                              toast.success("Quantities saved");
+                              toast.success(`Quantities updated for ${updates.length} item(s)`);
                             } catch (e: unknown) {
-                              setBulkError(e instanceof Error ? e.message : "Failed to save quantities");
-                              toast.error(e instanceof Error ? e.message : "Failed to save quantities");
+                              const errorMessage = e instanceof Error ? e.message : "Failed to save quantities";
+                              setBulkError(errorMessage);
+                              toast.error(errorMessage);
                             } finally {
                               setBulkBusy(false);
                             }
@@ -590,27 +688,46 @@ export default function ItemsPage() {
                                     const header = normalized[0];
                                     const rowsOnly = normalized.slice(1);
                                     
-                                    // Check for required columns
-                                    const required = ["part_number", "description", "uom", "quantity"];
-                                    const missing = required.filter((h) => !header.includes(h));
+                                    // Normalize headers for case-insensitive matching
+                                    const normalizedHeaders = header.map((h: string) => h.toLowerCase().trim());
+                                    
+                                    // Check for required columns (case-insensitive)
+                                    const requiredColumns = [
+                                      { names: ["part_number", "partnumber", "part number"], display: "part_number" },
+                                      { names: ["description", "desc"], display: "description" },
+                                      { names: ["uom", "unit", "unit_of_measurement", "unit of measurement"], display: "uom" },
+                                      { names: ["quantity", "qty", "qty."], display: "quantity" }
+                                    ];
+                                    const missing = requiredColumns.filter((req) => 
+                                      !req.names.some(name => normalizedHeaders.includes(name))
+                                    );
                                     if (missing.length) { 
-                                      setCsvError(`Missing required column(s): ${missing.join(', ')}`); 
+                                      setCsvError(`Missing required column(s): ${missing.map(m => m.display).join(', ')}`); 
                                       setCsvBusy(false); 
                                       return; 
                                     }
 
                                     const headerIndex: Record<string, number> = Object.fromEntries(
-                                      header.map((h, idx) => [h, idx])
+                                      header.map((h, idx) => [h.toLowerCase().trim(), idx])
                                     );
                                     
+                                    // Helper function to find column index case-insensitively
+                                    const findColumnIndex = (columnNames: string[]): number | undefined => {
+                                      for (const colName of columnNames) {
+                                        const idx = headerIndex[colName.toLowerCase().trim()];
+                                        if (idx !== undefined) return idx;
+                                      }
+                                      return undefined;
+                                    };
+                                    
                                     const mapped = rowsOnly.map((r, idx) => {
-                                      const partNumber = r[headerIndex["part_number"]] ?? "";
-                                      const description = r[headerIndex["description"]] ?? "";
-                                      const uom = r[headerIndex["uom"]] ?? "";
-                                      const quantity = Number(r[headerIndex["quantity"]] ?? "0") || 0;
-                                      const itemGroupName = r[headerIndex["item_group"]] ?? r[headerIndex["item_group_name"]] ?? "";
-                                      const projectCode = r[headerIndex["project_code"]] ?? "";
-                                      const itemLocation = r[headerIndex["item_location"]] ?? r[headerIndex["location"]] ?? "";
+                                      const partNumber = r[findColumnIndex(["part_number", "partnumber", "part number"]) ?? -1] ?? "";
+                                      const description = r[findColumnIndex(["description", "desc"]) ?? -1] ?? "";
+                                      const uom = r[findColumnIndex(["uom", "unit", "unit_of_measurement", "unit of measurement"]) ?? -1] ?? "";
+                                      const quantity = Number(r[findColumnIndex(["quantity", "qty", "qty."]) ?? -1] ?? "0") || 0;
+                                      const itemGroupName = r[findColumnIndex(["item_group", "item_group_name", "itemgroup", "item group", "group"]) ?? -1] ?? "";
+                                      const projectCode = r[findColumnIndex(["project_code", "projectcode", "project code", "project"]) ?? -1] ?? "";
+                                      const itemLocation = r[findColumnIndex(["item_location", "location", "loc", "itemlocation", "item location"]) ?? -1] ?? "";
                                       
                                       return {
                                         part_number: partNumber,
