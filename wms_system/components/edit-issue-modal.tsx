@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { Formik, Form, Field } from "formik";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 import { logObjectChanges, logFieldChange } from "@/lib/utils/auditLogger";
-import { Trash2, Plus } from "lucide-react";
+import { Trash2, Plus, Search, X } from "lucide-react";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 
 type EditIssueModalProps = {
   open: boolean;
@@ -37,6 +38,237 @@ type Line = {
   description: string | null;
 };
 
+type ItemSearchResult = {
+  id: number;
+  part_number: string;
+  description: string;
+};
+
+// Searchable Item Selector Component
+type ItemSearchSelectProps = {
+  value: string; // item_id as string
+  onChange: (itemId: string) => void;
+  onBlur?: () => void;
+  disabled?: boolean;
+  projectCode?: string | null; // Filter items by project code
+};
+
+function ItemSearchSelect({ value, onChange, onBlur, disabled, projectCode }: ItemSearchSelectProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<ItemSearchResult[]>([]);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<ItemSearchResult | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const onChangeRef = useRef(onChange);
+  
+  // Keep onChange ref up to date
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+  
+  const debouncedQuery = useDebounce(searchQuery, 300);
+
+  // Load selected item when value changes
+  useEffect(() => {
+    if (value && projectCode) {
+      const itemId = Number(value);
+      // Only fetch if we don't have this item selected or if the value changed
+      if (!selectedItem || selectedItem.id !== itemId) {
+        (async () => {
+          try {
+            const supabase = await createClient();
+            const { data, error } = await supabase
+              .from("items")
+              .select("id, part_number, description, project_code")
+              .eq("id", itemId)
+              .eq("project_code", Number(projectCode))
+              .single();
+            
+            if (!error && data) {
+              setSelectedItem(data as ItemSearchResult);
+              setSearchQuery(`${data.part_number} - ${data.description}`);
+            } else {
+              // Item doesn't belong to this project, clear selection
+              setSelectedItem(null);
+              setSearchQuery("");
+              onChangeRef.current("");
+            }
+          } catch (err) {
+            // Item not found or doesn't belong to project, clear selection
+            setSelectedItem(null);
+            setSearchQuery("");
+            onChangeRef.current("");
+          }
+        })();
+      }
+    } else if (!projectCode) {
+      // No project selected, clear everything
+      setSelectedItem(null);
+      setSearchQuery("");
+      if (value) {
+        onChangeRef.current("");
+      }
+    } else if (!value) {
+      setSelectedItem(null);
+      setSearchQuery("");
+    }
+  }, [value, projectCode]);
+
+  // Search items when debounced query changes
+  useEffect(() => {
+    if (!debouncedQuery.trim()) {
+      setSearchResults([]);
+      setShowDropdown(false);
+      return;
+    }
+
+    // Don't search if no project code is set
+    if (!projectCode) {
+      setSearchResults([]);
+      setShowDropdown(false);
+      return;
+    }
+
+    (async () => {
+      try {
+        setIsSearching(true);
+        const supabase = await createClient();
+        
+        // Search by part number or description, filtered by project code
+        const { data, error } = await supabase
+          .from("items")
+          .select("id, part_number, description")
+          .eq("project_code", Number(projectCode))
+          .or(`part_number.ilike.%${debouncedQuery}%,description.ilike.%${debouncedQuery}%`)
+          .limit(20);
+        
+        if (error) throw error;
+        
+        if (data && data.length > 0) {
+          setSearchResults(data as ItemSearchResult[]);
+          setShowDropdown(true);
+        } else {
+          setSearchResults([]);
+          setShowDropdown(false);
+        }
+      } catch (err) {
+        setSearchResults([]);
+        setShowDropdown(false);
+      } finally {
+        setIsSearching(false);
+      }
+    })();
+  }, [debouncedQuery, projectCode]);
+
+  // Handle click outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setShowDropdown(false);
+        // Restore selected item display if we have a value
+        if (selectedItem) {
+          setSearchQuery(`${selectedItem.part_number} - ${selectedItem.description}`);
+        }
+      }
+    };
+
+    if (showDropdown) {
+      document.addEventListener("mousedown", handleClickOutside);
+      return () => document.removeEventListener("mousedown", handleClickOutside);
+    }
+  }, [showDropdown, selectedItem]);
+
+  const handleSelect = (item: ItemSearchResult) => {
+    setSelectedItem(item);
+    setSearchQuery(`${item.part_number} - ${item.description}`);
+    onChange(item.id.toString());
+    setShowDropdown(false);
+  };
+
+  const handleClear = () => {
+    setSelectedItem(null);
+    setSearchQuery("");
+    onChange("");
+    setShowDropdown(false);
+    inputRef.current?.focus();
+  };
+
+  const handleFocus = () => {
+    if (selectedItem) {
+      // Clear search query to allow new search, but keep selected item
+      setSearchQuery("");
+    }
+    // Show dropdown if we have results from previous search
+    if (searchResults.length > 0) {
+      setShowDropdown(true);
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative w-full">
+      <div className="relative">
+        <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <Input
+          ref={inputRef}
+          type="text"
+          placeholder={projectCode ? "Search by part number or description..." : "Select a project first"}
+          value={searchQuery}
+          onChange={(e) => {
+            const newQuery = e.target.value;
+            setSearchQuery(newQuery);
+            // If user is typing something different from the selected item display, clear selection
+            const selectedDisplay = selectedItem ? `${selectedItem.part_number} - ${selectedItem.description}` : "";
+            if (newQuery !== selectedDisplay && selectedItem) {
+              // User is typing a new search, clear the selection
+              setSelectedItem(null);
+              onChange(""); // Clear the form value
+            }
+          }}
+          onFocus={handleFocus}
+          onBlur={onBlur}
+          disabled={disabled || isSearching || !projectCode}
+          className="pl-8 pr-8"
+        />
+        {searchQuery && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="absolute right-1 top-1/2 transform -translate-y-1/2 h-6 w-6 p-0"
+            onClick={handleClear}
+          >
+            <X className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
+      
+      {showDropdown && searchResults.length > 0 && (
+        <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg max-h-60 overflow-auto">
+          {searchResults.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="w-full text-left px-3 py-2 hover:bg-muted transition-colors border-b last:border-b-0"
+              onClick={() => handleSelect(item)}
+            >
+              <div className="font-medium text-sm">{item.part_number}</div>
+              <div className="text-xs text-muted-foreground">{item.description}</div>
+            </button>
+          ))}
+        </div>
+      )}
+      
+      {showDropdown && searchResults.length === 0 && debouncedQuery.trim() && !isSearching && (
+        <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg p-3 text-sm text-muted-foreground">
+          No items found
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditIssueModalProps) {
   const [originalHeader, setOriginalHeader] = useState<Header | null>(null);
   const [originalLines, setOriginalLines] = useState<Line[]>([]);
@@ -44,7 +276,6 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Array<{ project_code: string; project_name: string }>>([]);
-  const [items, setItems] = useState<Array<{ id: number; part_number: string; description: string }>>([]);
 
   useEffect(() => {
     if (!open || !issueId) return;
@@ -110,15 +341,11 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
           })));
         }
         
-        // Fetch dropdown data
-        const [projRes, itemsRes] = await Promise.all([
-          supabase.from("projects").select("project_code, project_name").eq("project_status", "ACTIVE").order("project_name"),
-          supabase.from("items").select("id, part_number, description").order("part_number").limit(1000),
-        ]);
+        // Fetch projects
+        const projRes = await supabase.from("projects").select("project_code, project_name").eq("project_status", "ACTIVE").order("project_name");
         
         if (!cancelled) {
           setProjects((projRes.data || []) as Array<{ project_code: string; project_name: string }>);
-          setItems((itemsRes.data || []) as Array<{ id: number; part_number: string; description: string }>);
         }
       } catch (e: unknown) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load issue");
@@ -455,18 +682,14 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                             {values.lines.map((line, idx) => (
                               <TableRow key={idx}>
                                 <TableCell>
-                                  <Field
-                                    name={`lines.${idx}.item_id`}
-                                    as="select"
-                                    className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm"
-                                  >
-                                    <option value="">Select item</option>
-                                    {items.map(item => (
-                                      <option key={item.id} value={item.id}>
-                                        {item.part_number} - {item.description}
-                                      </option>
-                                    ))}
-                                  </Field>
+                                  <ItemSearchSelect
+                                    value={line.item_id || ""}
+                                    onChange={(itemId) => {
+                                      setFieldValue(`lines.${idx}.item_id`, itemId);
+                                    }}
+                                    disabled={saving}
+                                    projectCode={values.project_code || null}
+                                  />
                                 </TableCell>
                                 <TableCell>
                                   <Field
