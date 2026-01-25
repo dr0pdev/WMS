@@ -210,9 +210,11 @@ type VendorData = {
 };
 
 type DailyInOutData = {
-  date: string;
+  startDate: string;
+  endDate: string;
   issues: Array<{
     issue_id: number;
+    issue_date: string;
     ogp_number: string | null;
     part_number: string;
     description: string | null;
@@ -221,20 +223,16 @@ type DailyInOutData = {
   }>;
   receipts: Array<{
     receipt_id: number;
+    receipt_date: string;
     igp_number: string | null;
     part_number: string;
     description: string | null;
     project_name: string | null;
     quantity: number;
   }>;
-  summary: Array<{
-    item_group_id: number | null;
-    item_group_name: string | null;
-    part_number: string;
-    description: string | null;
-    total_quantity: number;
-  }>;
 };
+
+type DailyInOutPrintMode = "inward" | "outward" | "both";
 
 type ItemGroupSummaryData = {
   summary: Array<{
@@ -274,7 +272,9 @@ export function PrintEditor() {
 
   // Daily In/Out state
   const [dailyInOutData, setDailyInOutData] = useState<DailyInOutData | null>(null);
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedStartDate, setSelectedStartDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedEndDate, setSelectedEndDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [dailyInOutPrintMode, setDailyInOutPrintMode] = useState<DailyInOutPrintMode>("both");
 
   // Item Group Summary state
   const [itemGroupSummaryData, setItemGroupSummaryData] = useState<ItemGroupSummaryData | null>(null);
@@ -332,8 +332,12 @@ export function PrintEditor() {
 
   const fetchRecord = async () => {
     if (documentType === "daily_in_out") {
-      if (!selectedDate) {
-        toast.error("Please select a date");
+      if (!selectedStartDate || !selectedEndDate) {
+        toast.error("Please select both start and end dates");
+        return;
+      }
+      if (new Date(selectedStartDate) > new Date(selectedEndDate)) {
+        toast.error("Start date must be before or equal to end date");
         return;
       }
     } else if (documentType === "item_group_summary") {
@@ -360,7 +364,7 @@ export function PrintEditor() {
       } else if (documentType === "vendor") {
         await fetchVendorData(Number(recordId), supabase);
       } else if (documentType === "daily_in_out") {
-        await fetchDailyInOutData(selectedDate, supabase);
+        await fetchDailyInOutData(selectedStartDate, selectedEndDate, supabase);
       } else if (documentType === "item_group_summary") {
         await fetchItemGroupSummaryData(supabase);
       }
@@ -767,18 +771,19 @@ export function PrintEditor() {
     });
   };
 
-  const fetchDailyInOutData = async (date: string, supabase: SupabaseClient) => {
-    // Convert date to start and end of day in UTC
-    const startDate = new Date(date);
+  const fetchDailyInOutData = async (startDateStr: string, endDateStr: string, supabase: SupabaseClient) => {
+    // Convert dates to start and end of day
+    const startDate = new Date(startDateStr);
     startDate.setHours(0, 0, 0, 0);
-    const endDate = new Date(date);
+    const endDate = new Date(endDateStr);
     endDate.setHours(23, 59, 59, 999);
 
-    // Fetch issues for the date - exclude reversed issues
+    // Fetch issues for the date range - exclude reversed issues
     const { data: issuesHeaders, error: issuesError } = await supabase
       .from("issues_headers")
       .select(`
         issue_id,
+        issue_date,
         ogp_number,
         project_code,
         notes,
@@ -787,11 +792,19 @@ export function PrintEditor() {
           project_name
         )
       `)
-      .eq("issue_date", date)
+      .gte("issue_date", startDateStr)
+      .lte("issue_date", endDateStr)
       .or("is_reversed.is.null,is_reversed.eq.false")
+      .order("issue_date", { ascending: true })
       .order("issue_id", { ascending: true });
 
     if (issuesError) throw issuesError;
+
+    // Create a map of issue_id to issue_date for later use
+    const issueIdToDate: Record<number, string> = {};
+    (issuesHeaders || []).forEach(h => {
+      issueIdToDate[h.issue_id] = h.issue_date;
+    });
 
     // Fetch issue lines
     const issueIds = (issuesHeaders || []).map(h => h.issue_id);
@@ -801,6 +814,7 @@ export function PrintEditor() {
       quantity: number;
       items?: { part_number: string; description: string } | { part_number: string; description: string }[] | null;
       issues_headers?: {
+        issue_date: string;
         ogp_number: string | null;
         project_code: string | null;
         notes: string | null;
@@ -824,6 +838,7 @@ export function PrintEditor() {
             )
           ),
           issues_headers:issues_headers!inner (
+            issue_date,
             ogp_number,
             project_code,
             notes,
@@ -851,6 +866,7 @@ export function PrintEditor() {
           item_groups?: { name: string } | { name: string }[] | null;
         }[] | null;
         issues_headers?: {
+          issue_date: string;
           ogp_number: string | null;
           project_code: string | null;
           notes: string | null;
@@ -859,15 +875,17 @@ export function PrintEditor() {
       }>;
     }
 
-    // Fetch receipts for the date (using created_at timestamp)
-    // Exclude TRANSFER receipts
+    // Fetch receipts for the date range (using created_at timestamp)
+    // Exclude TRANSFER receipts and reversed receipts
     const { data: receiptsHeaders, error: receiptsError } = await supabase
       .from("receipt_headers")
       .select(`
         receipt_id,
+        created_at,
         igp_number,
         project_code,
         po_type,
+        reversed,
         projects:projects!project_code (
           project_name
         )
@@ -875,9 +893,17 @@ export function PrintEditor() {
       .gte("created_at", startDate.toISOString())
       .lte("created_at", endDate.toISOString())
       .neq("po_type", "TRANSFER")
+      .or("reversed.is.null,reversed.eq.false")
+      .order("created_at", { ascending: true })
       .order("receipt_id", { ascending: true });
 
     if (receiptsError) throw receiptsError;
+
+    // Create a map of receipt_id to created_at for later use
+    const receiptIdToDate: Record<number, string> = {};
+    (receiptsHeaders || []).forEach(r => {
+      receiptIdToDate[r.receipt_id] = r.created_at;
+    });
 
     // Fetch receipt lines
     const receiptIds = (receiptsHeaders || []).map(r => r.receipt_id);
@@ -887,6 +913,7 @@ export function PrintEditor() {
       quantity: number;
       items?: { part_number: string; description: string } | { part_number: string; description: string }[] | null;
       receipt_headers?: {
+        created_at: string;
         igp_number: string | null;
         project_code: string | null;
         projects?: { project_name: string } | { project_name: string }[] | null;
@@ -909,6 +936,7 @@ export function PrintEditor() {
             )
           ),
           receipt_headers:receipt_headers!inner (
+            created_at,
             igp_number,
             project_code,
             projects:projects!project_code (
@@ -935,6 +963,7 @@ export function PrintEditor() {
           item_groups?: { name: string } | { name: string }[] | null;
         }[] | null;
         receipt_headers?: {
+          created_at: string;
           igp_number: string | null;
           project_code: string | null;
           projects?: { project_name: string } | { project_name: string }[] | null;
@@ -943,8 +972,7 @@ export function PrintEditor() {
     }
 
     // Get transfer receipt items to identify transfer-related issues
-    // Transfer receipts have po_type = 'TRANSFER' and represent items moved between projects
-    // We need to exclude issues from SOURCE projects but include issues from DESTINATION projects
+    // We need to exclude issues that are part of inter-project transfers
     const { data: transferReceipts } = await supabase
       .from("receipt_headers")
       .select(`
@@ -956,8 +984,9 @@ export function PrintEditor() {
       .eq("po_type", "TRANSFER");
 
     const transferReceiptIds = (transferReceipts || []).map(r => r.receipt_id);
-    // Map: part_number -> Map<quantity, Set<destination_project_codes>>
-    const transferItemsMap = new Map<string, Map<number, Set<string | null>>>();
+    
+    // Build a set of transfer item keys (part_number + quantity) for quick lookup
+    const transferItemKeys = new Set<string>();
 
     if (transferReceiptIds.length > 0) {
       const { data: transferLines } = await supabase
@@ -967,9 +996,6 @@ export function PrintEditor() {
           receipt_id,
           items:items!item_id (
             part_number
-          ),
-          receipt_headers:receipt_headers!inner (
-            project_code
           )
         `)
         .in("receipt_id", transferReceiptIds);
@@ -977,28 +1003,25 @@ export function PrintEditor() {
       if (transferLines) {
         transferLines.forEach((line) => {
           const item = normalizeRelation(line.items);
-          const header = normalizeRelation(line.receipt_headers);
           const partNumber = item?.part_number || "";
-          const destinationProjectCode = header?.project_code ?? null;
-          
           if (partNumber) {
-            if (!transferItemsMap.has(partNumber)) {
-              transferItemsMap.set(partNumber, new Map());
-            }
-            const quantityMap = transferItemsMap.get(partNumber)!;
-            if (!quantityMap.has(line.quantity)) {
-              quantityMap.set(line.quantity, new Set());
-            }
-            quantityMap.get(line.quantity)!.add(String(destinationProjectCode));
+            // Create a key combining part number and quantity to identify transfer items
+            transferItemKeys.add(`${partNumber}|${line.quantity}`);
           }
         });
       }
     }
 
-    // Map issues data - exclude issues that are part of transfers (have transfer notes or from source projects)
+    // Map issues data - exclude transfers
     const issues = issuesLines
       .map((line) => {
-        const header = normalizeRelation(line.issues_headers);
+        const header = normalizeRelation(line.issues_headers) as {
+          issue_date: string;
+          ogp_number: string | null;
+          project_code: string | null;
+          notes: string | null;
+          projects?: { project_name: string } | { project_name: string }[] | null;
+        } | null;
         const project = normalizeRelation(header?.projects);
         const item = normalizeRelation(line.items) as { 
           part_number: string; 
@@ -1006,11 +1029,11 @@ export function PrintEditor() {
           item_group_id: number | null;
           item_groups?: { name: string } | { name: string }[] | null;
         } | null;
-        const itemGroup = normalizeRelation(item?.item_groups);
         const partNumber = item?.part_number || "";
         const description = item?.description?.trim() || null;
         return {
           issue_id: line.issue_id,
+          issue_date: header?.issue_date || issueIdToDate[line.issue_id] || "",
           ogp_number: header?.ogp_number ?? null,
           part_number: partNumber,
           description: description,
@@ -1018,8 +1041,6 @@ export function PrintEditor() {
           project_code: header?.project_code ?? null,
           quantity: line.quantity,
           notes: header?.notes ?? null,
-          item_group_id: item?.item_group_id ?? null,
-          item_group_name: itemGroup?.name ?? null,
         };
       })
       .filter((issue) => {
@@ -1028,24 +1049,33 @@ export function PrintEditor() {
           return false;
         }
         
-        // If this issue matches a transfer item, check if it's from the destination project
-        if (!issue.part_number) return true;
+        // Exclude issues that match transfer receipt items (same part number and quantity)
+        // This catches inter-project transfer issues even if notes don't contain "transfer"
+        if (issue.part_number) {
+          const transferKey = `${issue.part_number}|${issue.quantity}`;
+          if (transferItemKeys.has(transferKey)) {
+            return false;
+          }
+        }
         
-        const quantityMap = transferItemsMap.get(issue.part_number);
-        if (!quantityMap) return true; // Not a transfer item, include it
-        
-        const destinationProjects = quantityMap.get(issue.quantity);
-        if (!destinationProjects) return true; // Not matching quantity, include it
-        
-        // If issue is from a destination project, include it (item transferred in and then issued)
-        // If issue is from a different project, exclude it (item being transferred out)
-        const issueProjectCode = String(issue.project_code ?? null);
-        return destinationProjects.has(issueProjectCode);
+        return true;
+      })
+      .sort((a, b) => {
+        // Sort by date first, then by issue_id
+        if (a.issue_date !== b.issue_date) {
+          return a.issue_date.localeCompare(b.issue_date);
+        }
+        return a.issue_id - b.issue_id;
       });
 
-    // Map receipts data - already filtered by po_type != 'TRANSFER' in query
+    // Map receipts data
     const receipts = receiptsLines.map((line) => {
-      const header = normalizeRelation(line.receipt_headers);
+      const header = normalizeRelation(line.receipt_headers) as {
+        created_at: string;
+        igp_number: string | null;
+        project_code: string | null;
+        projects?: { project_name: string } | { project_name: string }[] | null;
+      } | null;
       const project = normalizeRelation(header?.projects);
       const item = normalizeRelation(line.items) as { 
         part_number: string; 
@@ -1053,82 +1083,30 @@ export function PrintEditor() {
         item_group_id: number | null;
         item_groups?: { name: string } | { name: string }[] | null;
       } | null;
-      const itemGroup = normalizeRelation(item?.item_groups);
       const partNumber = item?.part_number || "";
       const description = item?.description?.trim() || null;
       return {
         receipt_id: line.receipt_id,
+        receipt_date: header?.created_at || receiptIdToDate[line.receipt_id] || "",
         igp_number: header?.igp_number ?? null,
         part_number: partNumber,
         description: description,
         project_name: project?.project_name ?? null,
         quantity: line.quantity,
-        item_group_id: item?.item_group_id ?? null,
-        item_group_name: itemGroup?.name ?? null,
       };
-    });
-
-    // Calculate summary: Group by item_group and part_number, sum quantities across projects
-    const summaryMap = new Map<string, {
-      item_group_id: number | null;
-      item_group_name: string | null;
-      part_number: string;
-      description: string | null;
-      total_quantity: number;
-    }>();
-
-    // Process issues
-    issues.forEach((issue) => {
-      const key = `${issue.item_group_id ?? 'null'}_${issue.part_number}`;
-      const existing = summaryMap.get(key);
-      if (existing) {
-        existing.total_quantity += issue.quantity;
-      } else {
-        summaryMap.set(key, {
-          item_group_id: issue.item_group_id,
-          item_group_name: issue.item_group_name,
-          part_number: issue.part_number,
-          description: issue.description,
-          total_quantity: issue.quantity,
-        });
+    }).sort((a, b) => {
+      // Sort by date first, then by receipt_id
+      if (a.receipt_date !== b.receipt_date) {
+        return a.receipt_date.localeCompare(b.receipt_date);
       }
-    });
-
-    // Process receipts
-    receipts.forEach((receipt) => {
-      const key = `${receipt.item_group_id ?? 'null'}_${receipt.part_number}`;
-      const existing = summaryMap.get(key);
-      if (existing) {
-        existing.total_quantity += receipt.quantity;
-      } else {
-        summaryMap.set(key, {
-          item_group_id: receipt.item_group_id,
-          item_group_name: receipt.item_group_name,
-          part_number: receipt.part_number,
-          description: receipt.description,
-          total_quantity: receipt.quantity,
-        });
-      }
-    });
-
-    // Convert map to array and sort by item_group_name, then part_number
-    const summary = Array.from(summaryMap.values()).sort((a, b) => {
-      // Sort by item_group_name (nulls last), then by part_number
-      const groupA = a.item_group_name || '';
-      const groupB = b.item_group_name || '';
-      if (groupA !== groupB) {
-        if (!a.item_group_name && b.item_group_name) return 1;
-        if (a.item_group_name && !b.item_group_name) return -1;
-        return groupA.localeCompare(groupB);
-      }
-      return a.part_number.localeCompare(b.part_number);
+      return a.receipt_id - b.receipt_id;
     });
 
     setDailyInOutData({
-      date,
+      startDate: startDateStr,
+      endDate: endDateStr,
       issues,
       receipts,
-      summary,
     });
   };
 
@@ -1280,7 +1258,7 @@ export function PrintEditor() {
       } else if (documentType === "vendor" && vendorData) {
         printVendorWithCustomData(vendorData);
       } else if (documentType === "daily_in_out" && dailyInOutData) {
-        printDailyInOutWithCustomData(dailyInOutData);
+        printDailyInOutWithCustomData(dailyInOutData, dailyInOutPrintMode);
       } else if (documentType === "item_group_summary" && itemGroupSummaryData) {
         printItemGroupSummaryWithCustomData(itemGroupSummaryData);
       } else {
@@ -1328,8 +1306,8 @@ export function PrintEditor() {
     });
   };
 
-  const printDailyInOutWithCustomData = (data: DailyInOutData) => {
-    const printHTML = generateDailyInOutHTML(data);
+  const printDailyInOutWithCustomData = (data: DailyInOutData, mode: DailyInOutPrintMode) => {
+    const printHTML = generateDailyInOutHTML(data, mode);
     openPrintWindow(printHTML, (error) => {
       toast.error(error);
     });
@@ -1405,28 +1383,104 @@ export function PrintEditor() {
 
           {/* Record Selection or Date Selection */}
           {documentType === "daily_in_out" ? (
-            <div className="flex gap-2">
-              <div className="flex-1">
-                <Label>Select Date</Label>
-                <Input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                />
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <Label>Start Date</Label>
+                  <Input
+                    type="date"
+                    value={selectedStartDate}
+                    onChange={(e) => setSelectedStartDate(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>End Date</Label>
+                  <Input
+                    type="date"
+                    value={selectedEndDate}
+                    onChange={(e) => setSelectedEndDate(e.target.value)}
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button onClick={fetchRecord} disabled={loading || !selectedStartDate || !selectedEndDate} className="w-full">
+                    {loading ? (
+                      <>
+                        <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                        Loading...
+                      </>
+                    ) : (
+                      <>
+                        <Search className="h-4 w-4 mr-2" />
+                        Fetch Data
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-end">
-                <Button onClick={fetchRecord} disabled={loading || !selectedDate}>
-                  {loading ? (
-                    <>
-                      <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                      Loading...
-                    </>
-                  ) : (
-                    <>
-                      <Search className="h-4 w-4 mr-2" />
-                      Fetch
-                    </>
-                  )}
+              {/* Quick date presets */}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const today = new Date().toISOString().split('T')[0];
+                    setSelectedStartDate(today);
+                    setSelectedEndDate(today);
+                  }}
+                >
+                  Today
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const today = new Date();
+                    const yesterday = new Date(today);
+                    yesterday.setDate(yesterday.getDate() - 1);
+                    const yesterdayStr = yesterday.toISOString().split('T')[0];
+                    setSelectedStartDate(yesterdayStr);
+                    setSelectedEndDate(yesterdayStr);
+                  }}
+                >
+                  Yesterday
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const today = new Date();
+                    const weekAgo = new Date(today);
+                    weekAgo.setDate(weekAgo.getDate() - 7);
+                    setSelectedStartDate(weekAgo.toISOString().split('T')[0]);
+                    setSelectedEndDate(today.toISOString().split('T')[0]);
+                  }}
+                >
+                  Last 7 Days
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const today = new Date();
+                    const monthAgo = new Date(today);
+                    monthAgo.setDate(monthAgo.getDate() - 30);
+                    setSelectedStartDate(monthAgo.toISOString().split('T')[0]);
+                    setSelectedEndDate(today.toISOString().split('T')[0]);
+                  }}
+                >
+                  Last 30 Days
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const today = new Date();
+                    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+                    setSelectedStartDate(firstDay.toISOString().split('T')[0]);
+                    setSelectedEndDate(today.toISOString().split('T')[0]);
+                  }}
+                >
+                  This Month
                 </Button>
               </div>
             </div>
@@ -1527,7 +1581,12 @@ export function PrintEditor() {
                 <VendorEditor data={vendorData} onChange={setVendorData} />
               )}
               {documentType === "daily_in_out" && dailyInOutData && (
-                <DailyInOutEditor data={dailyInOutData} onChange={setDailyInOutData} />
+                <DailyInOutEditor 
+                  data={dailyInOutData} 
+                  onChange={setDailyInOutData} 
+                  printMode={dailyInOutPrintMode}
+                  onPrintModeChange={setDailyInOutPrintMode}
+                />
               )}
               {documentType === "item_group_summary" && itemGroupSummaryData && (
                 <ItemGroupSummaryEditor data={itemGroupSummaryData} onChange={setItemGroupSummaryData} />
@@ -2259,131 +2318,188 @@ function VendorEditor({ data, onChange }: { data: VendorData; onChange: (data: V
   );
 }
 
-function DailyInOutEditor({ data, onChange }: { data: DailyInOutData; onChange: (data: DailyInOutData) => void }) {
+function DailyInOutEditor({ data, printMode, onPrintModeChange }: { 
+  data: DailyInOutData; 
+  onChange: (data: DailyInOutData) => void;
+  printMode: DailyInOutPrintMode;
+  onPrintModeChange: (mode: DailyInOutPrintMode) => void;
+}) {
+  const formatDate = (dateStr: string) => {
+    if (!dateStr) return '—';
+    return new Date(dateStr).toLocaleDateString('en-GB', { 
+      day: '2-digit', 
+      month: 'short', 
+      year: 'numeric' 
+    });
+  };
+
+  const isDateRange = data.startDate !== data.endDate;
+  const dateRangeText = isDateRange 
+    ? `${formatDate(data.startDate)} to ${formatDate(data.endDate)}`
+    : formatDate(data.startDate);
+
+  const totalIssueQty = data.issues.reduce((sum, i) => sum + i.quantity, 0);
+  const totalReceiptQty = data.receipts.reduce((sum, r) => sum + r.quantity, 0);
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4">
+      {/* Header with date range and print mode */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 p-4 bg-muted/50 rounded-lg">
         <div>
-          <Label>Date</Label>
-          <Input
-            type="date"
-            value={data.date}
-            onChange={(e) => onChange({ ...data, date: e.target.value })}
-          />
+          <Label className="text-sm text-muted-foreground">Date Range</Label>
+          <p className="text-lg font-semibold">{dateRangeText}</p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label className="text-sm">Print Mode</Label>
+          <div className="flex gap-2">
+            <Button
+              variant={printMode === "inward" ? "default" : "outline"}
+              size="sm"
+              onClick={() => onPrintModeChange("inward")}
+              className="gap-1"
+            >
+              <Package className="h-4 w-4" />
+              Inward Only
+            </Button>
+            <Button
+              variant={printMode === "outward" ? "default" : "outline"}
+              size="sm"
+              onClick={() => onPrintModeChange("outward")}
+              className="gap-1"
+            >
+              <FileText className="h-4 w-4" />
+              Outward Only
+            </Button>
+            <Button
+              variant={printMode === "both" ? "default" : "outline"}
+              size="sm"
+              onClick={() => onPrintModeChange("both")}
+            >
+              Both
+            </Button>
+          </div>
         </div>
       </div>
 
-      <div>
-        <Label className="text-lg font-semibold mb-4 block">Items Issued ({data.issues.length})</Label>
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[60px]">S/N</TableHead>
-                <TableHead>OGP Number</TableHead>
-                <TableHead>Part Number</TableHead>
-                <TableHead>Description</TableHead>
-                <TableHead>Project Name</TableHead>
-                <TableHead className="text-right">Quantity</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.issues.length > 0 ? (
-                data.issues.map((issue, idx) => (
-                  <TableRow key={idx}>
-                    <TableCell className="text-center">{idx + 1}</TableCell>
-                    <TableCell>{issue.ogp_number || '—'}</TableCell>
-                    <TableCell>{issue.part_number || '—'}</TableCell>
-                    <TableCell>{issue.description && issue.description.trim() ? issue.description : '—'}</TableCell>
-                    <TableCell>{issue.project_name || '—'}</TableCell>
-                    <TableCell className="text-right">{issue.quantity}</TableCell>
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                    No issues found for this date.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </div>
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Card className="p-4">
+          <p className="text-sm text-muted-foreground">Total Outward (Issues)</p>
+          <p className="text-2xl font-bold">{data.issues.length}</p>
+          <p className="text-sm text-muted-foreground">Qty: {totalIssueQty}</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-sm text-muted-foreground">Total Inward (Receipts)</p>
+          <p className="text-2xl font-bold">{data.receipts.length}</p>
+          <p className="text-sm text-muted-foreground">Qty: {totalReceiptQty}</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-sm text-muted-foreground">Net Movement</p>
+          <p className={`text-2xl font-bold ${totalReceiptQty - totalIssueQty >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+            {totalReceiptQty - totalIssueQty >= 0 ? '+' : ''}{totalReceiptQty - totalIssueQty}
+          </p>
+          <p className="text-sm text-muted-foreground">In - Out</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-sm text-muted-foreground">Total Transactions</p>
+          <p className="text-2xl font-bold">{data.issues.length + data.receipts.length}</p>
+          <p className="text-sm text-muted-foreground">Lines</p>
+        </Card>
       </div>
 
-      <div>
-        <Label className="text-lg font-semibold mb-4 block">Items Received ({data.receipts.length})</Label>
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[60px]">S/N</TableHead>
-                <TableHead>IGP Number</TableHead>
-                <TableHead>Part Number</TableHead>
-                <TableHead>Description</TableHead>
-                <TableHead>Project Name</TableHead>
-                <TableHead className="text-right">Quantity</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.receipts.length > 0 ? (
-                data.receipts.map((receipt, idx) => (
-                  <TableRow key={idx}>
-                    <TableCell className="text-center">{idx + 1}</TableCell>
-                    <TableCell>{receipt.igp_number || '—'}</TableCell>
-                    <TableCell>{receipt.part_number || '—'}</TableCell>
-                    <TableCell>{receipt.description && receipt.description.trim() ? receipt.description : '—'}</TableCell>
-                    <TableCell>{receipt.project_name || '—'}</TableCell>
-                    <TableCell className="text-right">{receipt.quantity}</TableCell>
+      {/* Outward (Issues) Table */}
+      {(printMode === "outward" || printMode === "both") && (
+        <div>
+          <Label className="text-lg font-semibold mb-4 block">
+            Outward - Items Issued ({data.issues.length})
+          </Label>
+          <div className="rounded-md border">
+            <div className="max-h-[400px] overflow-y-auto">
+              <Table>
+                <TableHeader className="sticky top-0 bg-background z-10">
+                  <TableRow>
+                    <TableHead className="w-[50px]">S/N</TableHead>
+                    {isDateRange && <TableHead className="w-[100px]">Date</TableHead>}
+                    <TableHead>OGP Number</TableHead>
+                    <TableHead>Part Number</TableHead>
+                    <TableHead>Description</TableHead>
+                    <TableHead>Project</TableHead>
+                    <TableHead className="text-right w-[80px]">Qty</TableHead>
                   </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                    No receipts found for this date.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+                </TableHeader>
+                <TableBody>
+                  {data.issues.length > 0 ? (
+                    data.issues.map((issue, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell className="text-center">{idx + 1}</TableCell>
+                        {isDateRange && <TableCell className="text-sm">{formatDate(issue.issue_date)}</TableCell>}
+                        <TableCell>{issue.ogp_number || '—'}</TableCell>
+                        <TableCell className="font-mono text-sm">{issue.part_number || '—'}</TableCell>
+                        <TableCell className="max-w-[200px] truncate">{issue.description && issue.description.trim() ? issue.description : '—'}</TableCell>
+                        <TableCell>{issue.project_name || '—'}</TableCell>
+                        <TableCell className="text-right font-medium">{issue.quantity}</TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={isDateRange ? 7 : 6} className="text-center text-muted-foreground py-8">
+                        No issues found for this period.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
-      <div>
-        <Label className="text-lg font-semibold mb-4 block">Summary by Item Group ({data.summary.length})</Label>
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[60px]">S/N</TableHead>
-                <TableHead>Item Group</TableHead>
-                <TableHead>Part Number</TableHead>
-                <TableHead>Description</TableHead>
-                <TableHead className="text-right">Total Quantity</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.summary.length > 0 ? (
-                data.summary.map((item, idx) => (
-                  <TableRow key={idx}>
-                    <TableCell className="text-center">{idx + 1}</TableCell>
-                    <TableCell>{item.item_group_name || '—'}</TableCell>
-                    <TableCell>{item.part_number || '—'}</TableCell>
-                    <TableCell>{item.description && item.description.trim() ? item.description : '—'}</TableCell>
-                    <TableCell className="text-right">{item.total_quantity}</TableCell>
+      {/* Inward (Receipts) Table */}
+      {(printMode === "inward" || printMode === "both") && (
+        <div>
+          <Label className="text-lg font-semibold mb-4 block">
+            Inward - Items Received ({data.receipts.length})
+          </Label>
+          <div className="rounded-md border">
+            <div className="max-h-[400px] overflow-y-auto">
+              <Table>
+                <TableHeader className="sticky top-0 bg-background z-10">
+                  <TableRow>
+                    <TableHead className="w-[50px]">S/N</TableHead>
+                    {isDateRange && <TableHead className="w-[100px]">Date</TableHead>}
+                    <TableHead>IGP Number</TableHead>
+                    <TableHead>Part Number</TableHead>
+                    <TableHead>Description</TableHead>
+                    <TableHead>Project</TableHead>
+                    <TableHead className="text-right w-[80px]">Qty</TableHead>
                   </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                    No items found for this date.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+                </TableHeader>
+                <TableBody>
+                  {data.receipts.length > 0 ? (
+                    data.receipts.map((receipt, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell className="text-center">{idx + 1}</TableCell>
+                        {isDateRange && <TableCell className="text-sm">{formatDate(receipt.receipt_date)}</TableCell>}
+                        <TableCell>{receipt.igp_number || '—'}</TableCell>
+                        <TableCell className="font-mono text-sm">{receipt.part_number || '—'}</TableCell>
+                        <TableCell className="max-w-[200px] truncate">{receipt.description && receipt.description.trim() ? receipt.description : '—'}</TableCell>
+                        <TableCell>{receipt.project_name || '—'}</TableCell>
+                        <TableCell className="text-right font-medium">{receipt.quantity}</TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={isDateRange ? 7 : 6} className="text-center text-muted-foreground py-8">
+                        No receipts found for this period.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -3558,92 +3674,242 @@ function generateVendorHTML(data: VendorData): string {
   `;
 }
 
-function generateDailyInOutHTML(data: DailyInOutData): string {
-  const formattedDate = new Date(data.date).toLocaleDateString('en-GB', { 
-    day: '2-digit', 
-    month: 'short', 
-    year: 'numeric' 
-  });
-  
+function generateDailyInOutHTML(data: DailyInOutData, mode: DailyInOutPrintMode): string {
+  const formatDate = (dateStr: string) => {
+    if (!dateStr) return '—';
+    return new Date(dateStr).toLocaleDateString('en-GB', { 
+      day: '2-digit', 
+      month: 'short', 
+      year: 'numeric' 
+    });
+  };
+
+  const isDateRange = data.startDate !== data.endDate;
+  const dateRangeText = isDateRange 
+    ? `${formatDate(data.startDate)} to ${formatDate(data.endDate)}`
+    : formatDate(data.startDate);
+
+  const showInward = mode === "inward" || mode === "both";
+  const showOutward = mode === "outward" || mode === "both";
+
+  const totalIssueQty = data.issues.reduce((sum, i) => sum + i.quantity, 0);
+  const totalReceiptQty = data.receipts.reduce((sum, r) => sum + r.quantity, 0);
+
+  // Generate title based on mode
+  let reportTitle = "Inventory Movement Report";
+  if (mode === "inward") {
+    reportTitle = "Inward Report (Receipts)";
+  } else if (mode === "outward") {
+    reportTitle = "Outward Report (Issues)";
+  }
+
+  // Generate issues table HTML
+  const issuesTableHTML = showOutward ? `
+    <div class="section">
+      <div class="section-title">Outward - Items Issued (${data.issues.length} items, Total Qty: ${totalIssueQty})</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="s-no">S/N</th>
+            ${isDateRange ? '<th class="date-col">Date</th>' : ''}
+            <th class="ogp-igp">OGP Number</th>
+            <th class="part-number">Part Number</th>
+            <th class="description">Description</th>
+            <th class="project-name">Project</th>
+            <th class="quantity">Qty</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.issues.length > 0 
+            ? data.issues.map((issue, index) => `
+              <tr>
+                <td class="text-center">${index + 1}</td>
+                ${isDateRange ? `<td class="date-col">${formatDate(issue.issue_date)}</td>` : ''}
+                <td>${issue.ogp_number || '—'}</td>
+                <td class="font-mono">${issue.part_number || '—'}</td>
+                <td>${issue.description && issue.description.trim() ? issue.description : '—'}</td>
+                <td>${issue.project_name || '—'}</td>
+                <td class="text-right">${issue.quantity}</td>
+              </tr>
+            `).join('')
+            : `<tr><td colspan="${isDateRange ? 7 : 6}" class="text-center" style="padding: 20px;">No issues found for this period.</td></tr>`
+          }
+        </tbody>
+      </table>
+    </div>
+  ` : '';
+
+  // Generate receipts table HTML
+  const receiptsTableHTML = showInward ? `
+    <div class="section">
+      <div class="section-title">Inward - Items Received (${data.receipts.length} items, Total Qty: ${totalReceiptQty})</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="s-no">S/N</th>
+            ${isDateRange ? '<th class="date-col">Date</th>' : ''}
+            <th class="ogp-igp">IGP Number</th>
+            <th class="part-number">Part Number</th>
+            <th class="description">Description</th>
+            <th class="project-name">Project</th>
+            <th class="quantity">Qty</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.receipts.length > 0 
+            ? data.receipts.map((receipt, index) => `
+              <tr>
+                <td class="text-center">${index + 1}</td>
+                ${isDateRange ? `<td class="date-col">${formatDate(receipt.receipt_date)}</td>` : ''}
+                <td>${receipt.igp_number || '—'}</td>
+                <td class="font-mono">${receipt.part_number || '—'}</td>
+                <td>${receipt.description && receipt.description.trim() ? receipt.description : '—'}</td>
+                <td>${receipt.project_name || '—'}</td>
+                <td class="text-right">${receipt.quantity}</td>
+              </tr>
+            `).join('')
+            : `<tr><td colspan="${isDateRange ? 7 : 6}" class="text-center" style="padding: 20px;">No receipts found for this period.</td></tr>`
+          }
+        </tbody>
+      </table>
+    </div>
+  ` : '';
+
+  // Generate summary section based on mode
+  let summaryHTML = '';
+  if (mode === "both") {
+    summaryHTML = `
+      <div class="summary">
+        <div class="summary-grid">
+          <div class="summary-card outward">
+            <div class="summary-card-title">Outward (Issues)</div>
+            <div class="summary-card-value">${data.issues.length} items</div>
+            <div class="summary-card-qty">Total Qty: ${totalIssueQty}</div>
+          </div>
+          <div class="summary-card inward">
+            <div class="summary-card-title">Inward (Receipts)</div>
+            <div class="summary-card-value">${data.receipts.length} items</div>
+            <div class="summary-card-qty">Total Qty: ${totalReceiptQty}</div>
+          </div>
+          <div class="summary-card net">
+            <div class="summary-card-title">Net Movement</div>
+            <div class="summary-card-value">
+              ${totalReceiptQty - totalIssueQty >= 0 ? '+' : ''}${totalReceiptQty - totalIssueQty}
+            </div>
+            <div class="summary-card-qty">In - Out</div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (mode === "outward") {
+    summaryHTML = `
+      <div class="summary">
+        <div class="summary-single">
+          <span class="summary-label">Total Outward Items:</span>
+          <span class="summary-value">${data.issues.length}</span>
+        </div>
+        <div class="summary-single">
+          <span class="summary-label">Total Outward Quantity:</span>
+          <span class="summary-value">${totalIssueQty}</span>
+        </div>
+      </div>
+    `;
+  } else if (mode === "inward") {
+    summaryHTML = `
+      <div class="summary">
+        <div class="summary-single">
+          <span class="summary-label">Total Inward Items:</span>
+          <span class="summary-value">${data.receipts.length}</span>
+        </div>
+        <div class="summary-single">
+          <span class="summary-label">Total Inward Quantity:</span>
+          <span class="summary-value">${totalReceiptQty}</span>
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <!DOCTYPE html>
     <html>
       <head>
-        <title>Daily In/Out Report - ${formattedDate}</title>
+        <title>${reportTitle} - ${dateRangeText}</title>
         <style>
-          @media print {
-            @page {
-              margin: 1cm;
-              size: A4;
-            }
-            body {
-              margin: 0;
-              padding: 0;
-            }
-            .no-print {
-              display: none;
-            }
-          }
           * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
           }
+          html, body {
+            width: 100%;
+            height: auto;
+          }
           body {
             font-family: Arial, sans-serif;
-            padding: 20px;
+            padding: 15px;
             color: #000;
             background: #fff;
+            font-size: 11px;
           }
           .header {
             text-align: center;
-            margin-bottom: 30px;
+            margin-bottom: 15px;
             border-bottom: 2px solid #000;
-            padding-bottom: 15px;
+            padding-bottom: 10px;
           }
           .header h1 {
-            font-size: 24px;
-            margin-bottom: 10px;
+            font-size: 18px;
+            margin-bottom: 5px;
             font-weight: bold;
           }
           .header .date {
-            font-size: 16px;
-            color: #666;
+            font-size: 12px;
+            color: #000;
+          }
+          .header .mode-badge {
+            display: inline-block;
+            margin-top: 5px;
+            padding: 3px 10px;
+            background: #000;
+            color: #fff;
+            font-size: 10px;
+            font-weight: bold;
+            text-transform: uppercase;
+            border: 1px solid #000;
           }
           .section {
-            margin-bottom: 40px;
-            page-break-inside: avoid;
+            margin-bottom: 20px;
           }
           .section-title {
-            font-size: 18px;
+            font-size: 13px;
             font-weight: bold;
-            margin-bottom: 15px;
-            padding-bottom: 8px;
-            border-bottom: 2px solid #000;
-            color: #333;
+            margin-bottom: 8px;
+            padding: 6px 10px;
+            background: #f0f0f0;
+            border-left: 4px solid #000;
+            color: #000;
           }
           table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 10px;
-            font-size: 12px;
+            font-size: 10px;
           }
           thead {
-            background: #333;
+            background: #000;
             color: #fff;
           }
           th {
-            padding: 10px 8px;
+            padding: 6px 4px;
             text-align: left;
             font-weight: bold;
             border: 1px solid #000;
           }
           td {
-            padding: 8px;
+            padding: 4px;
             border: 1px solid #000;
           }
           tbody tr:nth-child(even) {
-            background: #f9f9f9;
+            background: #f5f5f5;
           }
           .text-right {
             text-align: right;
@@ -3651,157 +3917,149 @@ function generateDailyInOutHTML(data: DailyInOutData): string {
           .text-center {
             text-align: center;
           }
+          .font-mono {
+            font-family: monospace;
+            font-size: 9px;
+          }
           .s-no {
-            width: 5%;
+            width: 4%;
             text-align: center;
+          }
+          .date-col {
+            width: 10%;
           }
           .ogp-igp {
             width: 12%;
           }
           .part-number {
-            width: 15%;
+            width: 14%;
           }
           .description {
-            width: 25%;
+            width: ${isDateRange ? '22%' : '28%'};
           }
           .project-name {
-            width: 20%;
+            width: 16%;
           }
           .quantity {
-            width: 13%;
+            width: 8%;
             text-align: right;
           }
           .summary {
-            margin-top: 30px;
-            padding: 15px;
-            background: #f5f5f5;
-            border-radius: 5px;
-            font-size: 14px;
+            margin-top: 20px;
+            padding: 10px;
+            border: 2px solid #000;
           }
-          .summary-row {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 8px;
+          .summary-grid {
+            display: table;
+            width: 100%;
+          }
+          .summary-card {
+            display: table-cell;
+            width: 33.33%;
+            padding: 10px;
+            text-align: center;
+            border: 1px solid #000;
+          }
+          .summary-card-title {
+            font-size: 10px;
+            color: #000;
+            margin-bottom: 3px;
+            font-weight: bold;
+          }
+          .summary-card-value {
+            font-size: 16px;
+            font-weight: bold;
+            color: #000;
+          }
+          .summary-card-qty {
+            font-size: 9px;
+            color: #000;
+            margin-top: 4px;
+          }
+          .summary-single {
+            display: table;
+            width: 100%;
+            padding: 8px 0;
+            border-bottom: 1px solid #000;
+          }
+          .summary-single:last-child {
+            border-bottom: none;
           }
           .summary-label {
+            display: table-cell;
+            font-weight: 600;
+            color: #000;
+          }
+          .summary-value {
+            display: table-cell;
+            text-align: right;
             font-weight: bold;
+            color: #000;
+          }
+          .footer {
+            margin-top: 20px;
+            text-align: center;
+            font-size: 9px;
+            color: #333;
+            border-top: 1px solid #000;
+            padding-top: 10px;
+          }
+          @media print {
+            @page {
+              margin: 0.5cm;
+              size: A4;
+            }
+            html, body {
+              width: 210mm;
+              height: auto;
+              margin: 0;
+              padding: 10px;
+              font-size: 10px;
+            }
+            .header {
+              margin-bottom: 10px;
+              padding-bottom: 8px;
+            }
+            .header h1 {
+              font-size: 16px;
+            }
+            .section {
+              margin-bottom: 15px;
+            }
+            table {
+              font-size: 9px;
+            }
+            th, td {
+              padding: 3px 4px;
+            }
+            thead {
+              display: table-header-group;
+            }
+            tr {
+              page-break-inside: avoid;
+            }
+            .summary {
+              margin-top: 15px;
+            }
+            .no-print {
+              display: none !important;
+            }
           }
         </style>
       </head>
       <body>
         <div class="header">
-          <h1>Daily In/Out Report</h1>
-          <div class="date">Date: ${formattedDate}</div>
+          <h1>${reportTitle}</h1>
+          <div class="date">${isDateRange ? 'Period' : 'Date'}: ${dateRangeText}</div>
+          <div class="mode-badge">${mode === 'inward' ? 'Inward Only' : mode === 'outward' ? 'Outward Only' : 'Complete Report'}</div>
         </div>
 
-        <div class="section">
-          <div class="section-title">Items Issued</div>
-          <table>
-            <thead>
-              <tr>
-                <th class="s-no">S/N</th>
-                <th class="ogp-igp">OGP Number</th>
-                <th class="part-number">Part Number</th>
-                <th class="description">Description</th>
-                <th class="project-name">Project Name</th>
-                <th class="quantity">Quantity</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${data.issues.length > 0 
-                ? data.issues.map((issue, index) => `
-                  <tr>
-                    <td class="text-center">${index + 1}</td>
-                    <td>${issue.ogp_number || '—'}</td>
-                    <td>${issue.part_number || '—'}</td>
-                    <td>${issue.description && issue.description.trim() ? issue.description : '—'}</td>
-                    <td>${issue.project_name || '—'}</td>
-                    <td class="text-right">${issue.quantity}</td>
-                  </tr>
-                `).join('')
-                : `<tr><td colspan="6" class="text-center" style="padding: 20px;">No issues found for this date.</td></tr>`
-              }
-            </tbody>
-          </table>
-        </div>
+        ${showOutward ? issuesTableHTML : ''}
+        ${showInward ? receiptsTableHTML : ''}
+        ${summaryHTML}
 
-        <div class="section">
-          <div class="section-title">Items Received</div>
-          <table>
-            <thead>
-              <tr>
-                <th class="s-no">S/N</th>
-                <th class="ogp-igp">IGP Number</th>
-                <th class="part-number">Part Number</th>
-                <th class="description">Description</th>
-                <th class="project-name">Project Name</th>
-                <th class="quantity">Quantity</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${data.receipts.length > 0 
-                ? data.receipts.map((receipt, index) => `
-                  <tr>
-                    <td class="text-center">${index + 1}</td>
-                    <td>${receipt.igp_number || '—'}</td>
-                    <td>${receipt.part_number || '—'}</td>
-                    <td>${receipt.description && receipt.description.trim() ? receipt.description : '—'}</td>
-                    <td>${receipt.project_name || '—'}</td>
-                    <td class="text-right">${receipt.quantity}</td>
-                  </tr>
-                `).join('')
-                : `<tr><td colspan="6" class="text-center" style="padding: 20px;">No receipts found for this date.</td></tr>`
-              }
-            </tbody>
-          </table>
-        </div>
-
-        <div class="section">
-          <div class="section-title">Summary by Item Group</div>
-          <table>
-            <thead>
-              <tr>
-                <th class="s-no">S/N</th>
-                <th class="part-number">Item Group</th>
-                <th class="part-number">Part Number</th>
-                <th class="description">Description</th>
-                <th class="quantity">Total Quantity</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${data.summary.length > 0 
-                ? data.summary.map((item, index) => `
-                  <tr>
-                    <td class="text-center">${index + 1}</td>
-                    <td>${item.item_group_name || '—'}</td>
-                    <td>${item.part_number || '—'}</td>
-                    <td>${item.description && item.description.trim() ? item.description : '—'}</td>
-                    <td class="text-right">${item.total_quantity}</td>
-                  </tr>
-                `).join('')
-                : `<tr><td colspan="5" class="text-center" style="padding: 20px;">No items found for this date.</td></tr>`
-              }
-            </tbody>
-          </table>
-        </div>
-
-        <div class="summary">
-          <div class="summary-row">
-            <span class="summary-label">Total Issues:</span>
-            <span>${data.issues.length}</span>
-          </div>
-          <div class="summary-row">
-            <span class="summary-label">Total Issue Quantity:</span>
-            <span>${data.issues.reduce((sum, issue) => sum + issue.quantity, 0)}</span>
-          </div>
-          <div class="summary-row">
-            <span class="summary-label">Total Receipts:</span>
-            <span>${data.receipts.length}</span>
-          </div>
-          <div class="summary-row">
-            <span class="summary-label">Total Receipt Quantity:</span>
-            <span>${data.receipts.reduce((sum, receipt) => sum + receipt.quantity, 0)}</span>
-          </div>
+        <div class="footer">
+          Generated on ${new Date().toLocaleString('en-GB')}
         </div>
       </body>
     </html>
@@ -3974,4 +4232,3 @@ function generateItemGroupSummaryHTML(data: ItemGroupSummaryData): string {
     </html>
   `;
 }
-
