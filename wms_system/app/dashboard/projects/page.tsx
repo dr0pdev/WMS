@@ -168,6 +168,205 @@ const ItemGroupItemsModal = ({ open, onClose, projectCode, projectName, itemGrou
   );
 };
 
+// Modal to view all items in inventory for a specific project
+type ProjectInventoryItemsModalProps = {
+  open: boolean;
+  onClose: () => void;
+  projectCode: string;
+  projectName: string;
+};
+
+const ProjectInventoryItemsModal = ({ open, onClose, projectCode, projectName }: ProjectInventoryItemsModalProps) => {
+  const [items, setItems] = useState<Array<{
+    part_number: string;
+    description: string | null;
+    uom: string | null;
+    quantity: number | null;
+    item_location: string | null;
+    item_group_name: string | null;
+  }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (!open || !projectCode) {
+      setItems([]);
+      setError(null);
+      setSearch("");
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const supabase = await createClient();
+        
+        const { data, error: fetchError } = await supabase
+          .from("items")
+          .select(`
+            part_number, 
+            description, 
+            uom, 
+            quantity, 
+            item_location,
+            item_groups:item_groups!item_group_id (
+              name
+            )
+          `)
+          .eq("project_code", projectCode)
+          .gt("quantity", 0)
+          .order("part_number", { ascending: true });
+
+        if (fetchError) throw fetchError;
+        
+        if (!cancelled) {
+          setItems((data || []).map((item: { 
+            part_number: string; 
+            description: string | null; 
+            uom: string | null; 
+            quantity: number | null; 
+            item_location: string | null;
+            item_groups: { name: string } | { name: string }[] | null;
+          }) => {
+            const itemGroup = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
+            return {
+              part_number: item.part_number,
+              description: item.description,
+              uom: item.uom,
+              quantity: item.quantity,
+              item_location: item.item_location,
+              item_group_name: itemGroup?.name || null,
+            };
+          }));
+        }
+      } catch (e: unknown) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "Failed to load items");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, projectCode]);
+
+  const filteredItems = React.useMemo(() => {
+    if (!search.trim()) return items;
+    const q = search.toLowerCase();
+    return items.filter(item => 
+      item.part_number.toLowerCase().includes(q) ||
+      (item.description || "").toLowerCase().includes(q) ||
+      (item.item_group_name || "").toLowerCase().includes(q)
+    );
+  }, [items, search]);
+
+  const totalQuantity = React.useMemo(() => {
+    return filteredItems.reduce((sum, item) => sum + (item.quantity || 0), 0);
+  }, [filteredItems]);
+
+  if (!open) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-5xl max-h-[90vh] overflow-hidden flex flex-col">
+        <DialogHeader>
+          <DialogTitle>
+            Items in Inventory - {projectName}
+          </DialogTitle>
+          <p className="text-sm text-muted-foreground">
+            Project Code: {projectCode} • {items.length} items • Total Qty: {items.reduce((sum, i) => sum + (i.quantity || 0), 0).toLocaleString()}
+          </p>
+        </DialogHeader>
+        
+        {/* Search */}
+        <div className="flex items-center gap-2 py-2">
+          <Input
+            placeholder="Search by part number, description, or item group..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="flex-1"
+          />
+          {search && (
+            <Button variant="outline" size="sm" onClick={() => setSearch("")}>
+              Clear
+            </Button>
+          )}
+        </div>
+        
+        {error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </div>
+        ) : loading ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            Loading items...
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+            {items.length === 0 
+              ? "No items found in inventory for this project."
+              : "No items match your search."}
+          </div>
+        ) : (
+          <div className="flex-1 overflow-hidden">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-sm text-muted-foreground">
+                Showing {filteredItems.length} of {items.length} items • Total: {totalQuantity.toLocaleString()}
+              </p>
+            </div>
+            <div className="rounded-md border overflow-hidden">
+              <div className="max-h-[400px] overflow-y-auto">
+                <Table>
+                  <TableHeader className="sticky top-0 bg-background z-10">
+                    <TableRow>
+                      <TableHead>Part Number</TableHead>
+                      <TableHead>Description</TableHead>
+                      <TableHead>Item Group</TableHead>
+                      <TableHead>UOM</TableHead>
+                      <TableHead className="text-right">Quantity</TableHead>
+                      <TableHead>Location</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredItems.map((item) => (
+                      <TableRow key={item.part_number}>
+                        <TableCell className="font-medium">{item.part_number}</TableCell>
+                        <TableCell>{item.description || "—"}</TableCell>
+                        <TableCell>
+                          {item.item_group_name ? (
+                            <span className="inline-flex items-center rounded bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800">
+                              {item.item_group_name}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell>{item.uom || "—"}</TableCell>
+                        <TableCell className="text-right font-medium">
+                          {item.quantity?.toLocaleString() || 0}
+                        </TableCell>
+                        <TableCell>{item.item_location || "—"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 // Memoized chart component for better performance
 const ProjectSummaryCharts = React.memo(({ summary, onViewItems }: { summary: ProjectSummary; onViewItems: (itemGroupName: string, itemGroupId: number | null) => void }) => {
   const CHART_COLORS = React.useMemo(() => [
@@ -411,6 +610,21 @@ export default function ProjectsPage() {
   const [selectedItemGroupName, setSelectedItemGroupName] = useState<string>("");
   const [selectedItemGroupId, setSelectedItemGroupId] = useState<number | null>(null);
   
+  // Projects with inventory state
+  const [projectsWithInventory, setProjectsWithInventory] = useState<Array<{
+    project_code: string;
+    project_name: string;
+    project_status: string;
+    total_quantity: number;
+    item_count: number;
+  }>>([]);
+  const [inventoryProjectsLoading, setInventoryProjectsLoading] = useState(false);
+  const [inventoryItemsModalOpen, setInventoryItemsModalOpen] = useState(false);
+  const [selectedInventoryProject, setSelectedInventoryProject] = useState<{
+    project_code: string;
+    project_name: string;
+  } | null>(null);
+  
   // Keep ref in sync with state
   useEffect(() => {
     summaryCacheRef.current = summaryCache;
@@ -612,9 +826,81 @@ export default function ProjectsPage() {
     }
   };
 
+  const fetchProjectsWithInventory = useCallback(async () => {
+    try {
+      setInventoryProjectsLoading(true);
+      const supabase = await createClient();
+      
+      // Get all items with quantity > 0, grouped by project
+      const { data: itemsData, error: itemsError } = await supabase
+        .from("items")
+        .select(`
+          project_code,
+          quantity,
+          projects:projects!project_code (
+            project_name,
+            project_status
+          )
+        `)
+        .gt("quantity", 0);
+
+      if (itemsError) throw itemsError;
+
+      // Aggregate by project
+      const projectMap = new Map<string, {
+        project_code: string;
+        project_name: string;
+        project_status: string;
+        total_quantity: number;
+        item_count: number;
+      }>();
+
+      (itemsData || []).forEach((item: { 
+        project_code: number | null; 
+        quantity: number | null;
+        projects: { project_name: string; project_status: string } | { project_name: string; project_status: string }[] | null;
+      }) => {
+        if (!item.project_code) return;
+        
+        const projectCode = String(item.project_code);
+        const project = Array.isArray(item.projects) ? item.projects[0] : item.projects;
+        const projectName = project?.project_name || projectCode;
+        
+        // Exclude WH6 project
+        if (projectName === "WH6" || projectCode === "WH6") return;
+        
+        const existing = projectMap.get(projectCode);
+        if (existing) {
+          existing.total_quantity += item.quantity || 0;
+          existing.item_count += 1;
+        } else {
+          projectMap.set(projectCode, {
+            project_code: projectCode,
+            project_name: projectName,
+            project_status: project?.project_status || "UNKNOWN",
+            total_quantity: item.quantity || 0,
+            item_count: 1,
+          });
+        }
+      });
+
+      // Convert to array and sort by total quantity descending
+      const projectsList = Array.from(projectMap.values())
+        .sort((a, b) => b.total_quantity - a.total_quantity);
+
+      setProjectsWithInventory(projectsList);
+    } catch (err: unknown) {
+      console.error("Error fetching projects with inventory:", err);
+      setProjectsWithInventory([]);
+    } finally {
+      setInventoryProjectsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchProjects();
-  }, []);
+    fetchProjectsWithInventory();
+  }, [fetchProjectsWithInventory]);
 
   const fetchProjectSummary = useCallback(async (projectCode: string) => {
     // Check cache first using ref to avoid dependency issues
@@ -1034,8 +1320,9 @@ export default function ProjectsPage() {
         </CardHeader>
         <CardContent>
           <Tabs defaultValue="view" className="w-full">
-            <TabsList className="grid w-full grid-cols-2">
+            <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="view">View Projects</TabsTrigger>
+              <TabsTrigger value="inventory">Projects with Inventory</TabsTrigger>
               <TabsTrigger value="manage">Manage Projects</TabsTrigger>
             </TabsList>
 
@@ -1131,6 +1418,96 @@ export default function ProjectsPage() {
                     </Table>
                   </div>
                 </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="inventory" className="mt-6 space-y-6">
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h3 className="text-lg font-semibold">Projects with Items in Inventory</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Projects that still have items in stock (excluding WH6)
+                    </p>
+                  </div>
+                  <Button 
+                    variant="outline" 
+                    size="sm"
+                    onClick={() => fetchProjectsWithInventory()}
+                    disabled={inventoryProjectsLoading}
+                  >
+                    {inventoryProjectsLoading ? "Refreshing..." : "Refresh"}
+                  </Button>
+                </div>
+
+                {inventoryProjectsLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <div className="text-sm text-muted-foreground">Loading projects with inventory...</div>
+                  </div>
+                ) : projectsWithInventory.length === 0 ? (
+                  <div className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+                    No projects with items in inventory found (excluding WH6).
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-sm text-muted-foreground">
+                        Found {projectsWithInventory.length} projects with items in inventory
+                      </p>
+                    </div>
+                    <div className="rounded-md border overflow-hidden">
+                      <div className="max-h-[600px] overflow-y-auto">
+                        <Table>
+                          <TableHeader className="sticky top-0 bg-background z-10">
+                            <TableRow>
+                              <TableHead>Project Code</TableHead>
+                              <TableHead>Project Name</TableHead>
+                              <TableHead>Status</TableHead>
+                              <TableHead className="text-right">Items Count</TableHead>
+                              <TableHead className="text-right">Total Quantity</TableHead>
+                              <TableHead className="w-[120px]">Actions</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {projectsWithInventory.map((p) => (
+                              <TableRow key={p.project_code}>
+                                <TableCell className="font-medium">{p.project_code}</TableCell>
+                                <TableCell>{p.project_name}</TableCell>
+                                <TableCell>
+                                  <span className={"inline-flex items-center rounded px-2 py-1 text-xs font-medium " + 
+                                    (p.project_status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-800")}>
+                                    {p.project_status}
+                                  </span>
+                                </TableCell>
+                                <TableCell className="text-right font-medium">{p.item_count.toLocaleString()}</TableCell>
+                                <TableCell className="text-right font-medium text-green-700">
+                                  {p.total_quantity.toLocaleString()}
+                                </TableCell>
+                                <TableCell>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      setSelectedInventoryProject({
+                                        project_code: p.project_code,
+                                        project_name: p.project_name,
+                                      });
+                                      setInventoryItemsModalOpen(true);
+                                    }}
+                                    className="h-8"
+                                  >
+                                    <Eye className="h-3.5 w-3.5 mr-1" />
+                                    View Items
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             </TabsContent>
 
@@ -1567,6 +1944,17 @@ export default function ProjectsPage() {
         projectName={selectedProject?.project_name || ""}
         itemGroupName={selectedItemGroupName}
         itemGroupId={selectedItemGroupId}
+      />
+
+      {/* Project Inventory Items Modal */}
+      <ProjectInventoryItemsModal
+        open={inventoryItemsModalOpen}
+        onClose={() => {
+          setInventoryItemsModalOpen(false);
+          setSelectedInventoryProject(null);
+        }}
+        projectCode={selectedInventoryProject?.project_code || ""}
+        projectName={selectedInventoryProject?.project_name || ""}
       />
 
     </div>

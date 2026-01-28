@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus } from "lucide-react";
+import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus, Copy } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { AddIssueModal } from "@/components/add-issue-modal";
 import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
@@ -45,6 +45,14 @@ export default function IssuesPage() {
   const [searchOgp, setSearchOgp] = useState("");
   const [searchDc, setSearchDc] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
+  const [copyFromIssue, setCopyFromIssue] = useState<{
+    projectCode: string;
+    ogpNumber?: string;
+    dcNumber?: string;
+    soNumber?: string;
+    notes?: string;
+    lines: Array<{ part_number: string; quantity: number }>;
+  } | null>(null);
   
   // Debounce search inputs
   const debouncedSearchOgp = useDebounce(searchOgp, 300);
@@ -193,18 +201,46 @@ export default function IssuesPage() {
     });
   }, [rows, debouncedSearchOgp, debouncedSearchDc, debouncedSearchProjectName]);
 
-  // Filter temporary issues based on search criteria (using debounced values)
+  // Helper to compute display status for a temp issue
+  const getDisplayStatus = useCallback((issue: typeof tempIssues[0]) => {
+    const expectedReturn = issue.expected_return_date 
+      ? new Date(issue.expected_return_date)
+      : null;
+    const isOverdue = expectedReturn && expectedReturn < new Date() && !issue.actual_return_date;
+    
+    if (isOverdue) return "OVERDUE";
+    if (issue.status === "RETURNED") return "RETURNED";
+    return issue.status || "ISSUED";
+  }, []);
+
+  // Filter and sort temporary issues based on search criteria (using debounced values)
+  // Overdue issues are shown first
   const filteredTempIssues = useMemo(() => {
-    return tempIssues.filter((issue) => {
+    const filtered = tempIssues.filter((issue) => {
       const issuedToMatch = !debouncedSearchIssuedTo.trim() || 
         (issue.issued_to && issue.issued_to.toLowerCase().includes(debouncedSearchIssuedTo.toLowerCase()));
       
+      // Get computed display status for searching
+      const displayStatus = getDisplayStatus(issue);
       const statusMatch = !debouncedSearchStatus.trim() || 
-        (issue.status && issue.status.toLowerCase().includes(debouncedSearchStatus.toLowerCase()));
+        displayStatus.toLowerCase().includes(debouncedSearchStatus.toLowerCase());
       
       return issuedToMatch && statusMatch;
     });
-  }, [tempIssues, debouncedSearchIssuedTo, debouncedSearchStatus]);
+
+    // Sort: Overdue first, then by issue_time descending
+    return filtered.sort((a, b) => {
+      const aStatus = getDisplayStatus(a);
+      const bStatus = getDisplayStatus(b);
+      
+      // Overdue items first
+      if (aStatus === "OVERDUE" && bStatus !== "OVERDUE") return -1;
+      if (bStatus === "OVERDUE" && aStatus !== "OVERDUE") return 1;
+      
+      // Then sort by issue_time descending (newest first)
+      return new Date(b.issue_time).getTime() - new Date(a.issue_time).getTime();
+    });
+  }, [tempIssues, debouncedSearchIssuedTo, debouncedSearchStatus, getDisplayStatus]);
 
   const handlePrint = useCallback((issueId: number) => {
     printIssue(issueId);
@@ -212,6 +248,59 @@ export default function IssuesPage() {
 
   const handlePrintTempIssue = useCallback((tempIssueId: number) => {
     printTempIssue(tempIssueId);
+  }, []);
+
+  const handleCopyIssue = useCallback(async (issueId: number) => {
+    try {
+      const supabase = await createClient();
+      
+      // Fetch the issue header
+      const { data: issue, error: issueError } = await supabase
+        .from("issues_headers")
+        .select("project_code, ogp_number, dc_number, so_number, notes")
+        .eq("issue_id", issueId)
+        .single();
+      
+      if (issueError) throw issueError;
+      
+      // Fetch the issue lines with item details
+      const { data: lines, error: linesError } = await supabase
+        .from("issues_lines")
+        .select(`
+          quantity,
+          items:items (
+            part_number
+          )
+        `)
+        .eq("issue_id", issueId);
+      
+      if (linesError) throw linesError;
+      
+      // Map the lines to the format needed by AddIssueModal
+      const copyLines = (lines || []).map((line: { quantity: number; items: { part_number: string } | { part_number: string }[] | null }) => {
+        const item = Array.isArray(line.items) ? line.items[0] : line.items;
+        return {
+          part_number: item?.part_number || "",
+          quantity: line.quantity,
+        };
+      }).filter(line => line.part_number);
+      
+      // Set the copy data and open the modal
+      setCopyFromIssue({
+        projectCode: String(issue.project_code),
+        ogpNumber: issue.ogp_number || undefined,
+        dcNumber: issue.dc_number || undefined,
+        soNumber: issue.so_number || undefined,
+        notes: issue.notes ? `Copied from Issue #${issueId}: ${issue.notes}` : `Copied from Issue #${issueId}`,
+        lines: copyLines,
+      });
+      setAddOpen(true);
+      
+      toast.success(`Copying items from Issue #${issueId}`);
+    } catch (error) {
+      console.error("Error copying issue:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to copy issue");
+    }
   }, []);
 
   const handleReverseIssue = async (issueId: number) => {
@@ -546,22 +635,30 @@ export default function IssuesPage() {
                     )}
                   </div>
 
+                  {/* Results count */}
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm text-muted-foreground">
+                      Showing {filteredRows.length} of {rows.length} issues
+                    </p>
+                  </div>
+
                   <div className="rounded-md border">
-                    <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Issue ID</TableHead>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Project</TableHead>
-                        <TableHead>OGP</TableHead>
-                        <TableHead>DC</TableHead>
-                        <TableHead>SO Number</TableHead>
-                        <TableHead>Notes</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="w-[100px]">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
+                    <div className="max-h-[600px] overflow-auto">
+                      <Table>
+                        <TableHeader className="sticky top-0 bg-background z-10">
+                          <TableRow>
+                            <TableHead>Issue ID</TableHead>
+                            <TableHead>Date</TableHead>
+                            <TableHead>Project</TableHead>
+                            <TableHead>OGP</TableHead>
+                            <TableHead>DC</TableHead>
+                            <TableHead>SO Number</TableHead>
+                            <TableHead>Notes</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead className="w-[100px]">Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
                       {filteredRows.length ? (
                         filteredRows.map((r) => (
                           <TableRow key={r.issue_id}>
@@ -643,10 +740,24 @@ export default function IssuesPage() {
                                     handlePrint(r.issue_id);
                                   }}
                                   className="h-8 w-8 p-0"
+                                  title="Print Issue"
                                 >
                                   <Printer className="h-4 w-4" />
                                 </Button>
-                                {!r.is_reversed && (
+                                {r.is_reversed ? (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleCopyIssue(r.issue_id);
+                                    }}
+                                    className="h-8 w-8 p-0"
+                                    title="Copy to New Issue"
+                                  >
+                                    <Copy className="h-4 w-4" />
+                                  </Button>
+                                ) : (
                                   <>
                                     <Button
                                       variant="outline"
@@ -680,17 +791,18 @@ export default function IssuesPage() {
                           </TableRow>
                         ))
                       ) : (
-                        <TableRow>
-                          <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
-                            {rows.length === 0 
-                              ? "No issues found." 
-                              : "No issues match your search criteria."}
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
+                          <TableRow>
+                            <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
+                              {rows.length === 0 
+                                ? "No issues found." 
+                                : "No issues match your search criteria."}
+                            </TableCell>
+                          </TableRow>
+                        )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
                 </>
               )}
             </TabsContent>
@@ -736,23 +848,31 @@ export default function IssuesPage() {
                     )}
                   </div>
 
+                  {/* Results count */}
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm text-muted-foreground">
+                      Showing {filteredTempIssues.length} of {tempIssues.length} temporary issues
+                    </p>
+                  </div>
+
                   <div className="rounded-md border">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Temp Issue ID</TableHead>
-                          <TableHead>Issue Time</TableHead>
-                          <TableHead>Issued To</TableHead>
-                          <TableHead>Expected Return</TableHead>
-                          <TableHead>Actual Return</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead>Notes</TableHead>
-                          <TableHead className="w-[100px]">Actions</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {filteredTempIssues.length ? (
-                          filteredTempIssues.map((temp) => {
+                    <div className="max-h-[600px] overflow-auto">
+                      <Table>
+                        <TableHeader className="sticky top-0 bg-background z-10">
+                          <TableRow>
+                            <TableHead>Temp Issue ID</TableHead>
+                            <TableHead>Issue Time</TableHead>
+                            <TableHead>Issued To</TableHead>
+                            <TableHead>Expected Return</TableHead>
+                            <TableHead>Actual Return</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Notes</TableHead>
+                            <TableHead className="w-[100px]">Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredTempIssues.length ? (
+                            filteredTempIssues.map((temp) => {
                             const expectedReturn = temp.expected_return_date 
                               ? new Date(temp.expected_return_date)
                               : null;
@@ -853,17 +973,18 @@ export default function IssuesPage() {
                               </TableRow>
                             );
                           })
-                        ) : (
-                          <TableRow>
-                            <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
-                              {tempIssues.length === 0 
-                                ? "No temporary issues found." 
-                                : "No temporary issues match your search criteria."}
-                            </TableCell>
-                          </TableRow>
-                        )}
-                      </TableBody>
-                    </Table>
+                          ) : (
+                            <TableRow>
+                              <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                                {tempIssues.length === 0 
+                                  ? "No temporary issues found." 
+                                  : "No temporary issues match your search criteria."}
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
                   </div>
                 </>
               )}
@@ -872,9 +993,18 @@ export default function IssuesPage() {
         </CardContent>
       </Card>
 
-      <AddIssueModal open={addOpen} onClose={() => setAddOpen(false)} onIssueAdded={() => {
-        setRefreshKey(prev => prev + 1);
-      }} />
+      <AddIssueModal 
+        open={addOpen} 
+        onClose={() => {
+          setAddOpen(false);
+          setCopyFromIssue(null);
+        }} 
+        onIssueAdded={() => {
+          setRefreshKey(prev => prev + 1);
+          setCopyFromIssue(null);
+        }}
+        copyFrom={copyFromIssue}
+      />
 
       <AddTemporaryIssueModal open={tempIssueOpen} onClose={() => setTempIssueOpen(false)} onIssueAdded={() => {
         setRefreshKey(prev => prev + 1);
