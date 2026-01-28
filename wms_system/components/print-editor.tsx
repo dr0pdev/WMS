@@ -971,48 +971,11 @@ export function PrintEditor() {
       }>;
     }
 
-    // Get transfer receipt items to identify transfer-related issues
-    // We need to exclude issues that are part of inter-project transfers
-    const { data: transferReceipts } = await supabase
-      .from("receipt_headers")
-      .select(`
-        receipt_id,
-        project_code
-      `)
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString())
-      .eq("po_type", "TRANSFER");
-
-    const transferReceiptIds = (transferReceipts || []).map(r => r.receipt_id);
-    
-    // Build a set of transfer item keys (part_number + quantity) for quick lookup
-    const transferItemKeys = new Set<string>();
-
-    if (transferReceiptIds.length > 0) {
-      const { data: transferLines } = await supabase
-        .from("receipt_lines")
-        .select(`
-          quantity,
-          receipt_id,
-          items:items!item_id (
-            part_number
-          )
-        `)
-        .in("receipt_id", transferReceiptIds);
-
-      if (transferLines) {
-        transferLines.forEach((line) => {
-          const item = normalizeRelation(line.items);
-          const partNumber = item?.part_number || "";
-          if (partNumber) {
-            // Create a key combining part number and quantity to identify transfer items
-            transferItemKeys.add(`${partNumber}|${line.quantity}`);
-          }
-        });
-      }
-    }
-
-    // Map issues data - exclude transfers
+    // Map issues data
+    // Note: We show ALL issues including those for items that were transferred between projects.
+    // Items transferred from WH6 to another project and then issued should appear in the report.
+    // TRANSFER receipts are already excluded from the inward section above.
+    // We only exclude issues that are internal transfers FROM WH6 (indicated by specific note pattern).
     const issues = issuesLines
       .map((line) => {
         const header = normalizeRelation(line.issues_headers) as {
@@ -1044,20 +1007,19 @@ export function PrintEditor() {
         };
       })
       .filter((issue) => {
-        // Exclude issues that are explicitly marked as transfers (check notes field)
-        if (issue.notes && issue.notes.toLowerCase().includes("transfer")) {
+        // Exclude issues without OGP number
+        if (!issue.ogp_number) {
           return false;
         }
-        
-        // Exclude issues that match transfer receipt items (same part number and quantity)
-        // This catches inter-project transfer issues even if notes don't contain "transfer"
-        if (issue.part_number) {
-          const transferKey = `${issue.part_number}|${issue.quantity}`;
-          if (transferItemKeys.has(transferKey)) {
-            return false;
-          }
+        // Exclude issues from WH6 project
+        if (issue.project_name === "WH6") {
+          return false;
         }
-        
+        // Exclude internal transfer issues between projects (these are inter-project transfers, not external issues)
+        // Transfer notes follow the pattern: "Transfer from Project X (ProjectName)"
+        if (issue.notes && issue.notes.startsWith("Transfer from Project")) {
+          return false;
+        }
         return true;
       })
       .sort((a, b) => {
@@ -1094,7 +1056,19 @@ export function PrintEditor() {
         project_name: project?.project_name ?? null,
         quantity: line.quantity,
       };
-    }).sort((a, b) => {
+    })
+    .filter((receipt) => {
+      // Exclude receipts without IGP number
+      if (!receipt.igp_number) {
+        return false;
+      }
+      // Exclude receipts from WH6 project
+      if (receipt.project_name === "WH6") {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
       // Sort by date first, then by receipt_id
       if (a.receipt_date !== b.receipt_date) {
         return a.receipt_date.localeCompare(b.receipt_date);
