@@ -10,10 +10,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SerialSelectionModal } from "@/components/serial-selection-modal";
 import { createClient } from "@/lib/supabase/client";
 
+type CopyFromIssue = {
+  projectCode: string;
+  ogpNumber?: string;
+  dcNumber?: string;
+  soNumber?: string;
+  notes?: string;
+  lines: Array<{
+    part_number: string;
+    quantity: number;
+  }>;
+};
+
 type AddIssueModalProps = {
   open: boolean;
   onClose: () => void;
   onIssueAdded?: () => void;
+  copyFrom?: CopyFromIssue | null;
 };
 
 type Project = {
@@ -36,7 +49,7 @@ type SerialRow = {
   part_number: string;
 };
 
-export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProps) {
+export function AddIssueModal({ open, onClose, onIssueAdded, copyFrom }: AddIssueModalProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectCode, setProjectCode] = useState("");
   const [search, setSearch] = useState("");
@@ -64,17 +77,17 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   useEffect(() => {
     if (!open) return;
     // reset state when opened
-    setProjectCode("");
+    setProjectCode(copyFrom?.projectCode || "");
     setSearch("");
     setItems([]);
     setSelectedItemGroupId("all");
     setSelectedLines({});
     setSelectedSerials({});
     setAvailableSerials({});
-    setOgpNumber("");
-    setDcNumber("");
-    setSoNumber("");
-    setNotes("");
+    setOgpNumber(copyFrom?.ogpNumber || "");
+    setDcNumber(copyFrom?.dcNumber || "");
+    setSoNumber(copyFrom?.soNumber || "");
+    setNotes(copyFrom?.notes || "");
     setError(null);
     setPage(0);
     setSerialModalOpen(false);
@@ -202,6 +215,33 @@ export function AddIssueModal({ open, onClose, onIssueAdded }: AddIssueModalProp
   useEffect(() => {
     setPage(0);
   }, [search, projectCode, selectedItemGroupId]);
+
+  // Pre-fill selected lines when copying from another issue
+  const [copyApplied, setCopyApplied] = useState(false);
+  
+  useEffect(() => {
+    if (!open) {
+      setCopyApplied(false);
+      return;
+    }
+    if (!copyFrom || items.length === 0 || copyApplied) return;
+    
+    const newSelectedLines: Record<string, string> = {};
+    for (const line of copyFrom.lines) {
+      // Only add if item exists in this project and has stock
+      const item = items.find(i => i.part_number === line.part_number);
+      if (item && (item.quantity ?? 0) > 0) {
+        // Use the minimum of requested quantity and available quantity
+        const qty = Math.min(line.quantity, item.quantity ?? 0);
+        newSelectedLines[line.part_number] = String(qty);
+      }
+    }
+    
+    if (Object.keys(newSelectedLines).length > 0) {
+      setSelectedLines(newSelectedLines);
+      setCopyApplied(true);
+    }
+  }, [open, copyFrom, items, copyApplied]);
 
   const filteredItems = useMemo(() => {
     let filtered = items;

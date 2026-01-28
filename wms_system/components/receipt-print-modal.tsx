@@ -110,8 +110,21 @@ export async function printReceipt(receiptId: number) {
 
     const linesWithSerials = await Promise.all(serialsPromises);
 
+    // Handle projects and vendors as either single object or array (Supabase join behavior)
+    const rawHeader = headerData as unknown as { 
+      projects?: { project_name: string } | { project_name: string }[] | null; 
+      vendors?: { vendor_name: string } | { vendor_name: string }[] | null; 
+      [key: string]: unknown 
+    };
+    const projectData = Array.isArray(rawHeader.projects) ? rawHeader.projects[0] : rawHeader.projects;
+    const vendorData = Array.isArray(rawHeader.vendors) ? rawHeader.vendors[0] : rawHeader.vendors;
+    
     const printContent: ReceiptPrintData = {
-      header: headerData as unknown as ReceiptPrintData['header'],
+      header: {
+        ...rawHeader,
+        projects: projectData || null,
+        vendors: vendorData || null,
+      } as unknown as ReceiptPrintData['header'],
       lines: linesWithSerials.map(line => {
         const itemData = line.item_id ? itemIdToData[line.item_id] : null;
         
@@ -235,16 +248,20 @@ export async function printReceipt(receiptId: number) {
               <span>${new Date(printContent.header.created_at).toLocaleDateString('en-GB')}</span>
             </div>
             <div>
+              <label>Project:</label>
+              <span>${printContent.header.projects?.project_name || '—'}</span>
+            </div>
+            <div>
+              <label>Vendor:</label>
+              <span>${printContent.header.vendors?.vendor_name || printContent.header.vendor_id || '—'}</span>
+            </div>
+            <div>
               <label>PO Number:</label>
               <span>${printContent.header.po_number || '—'}</span>
             </div>
             <div>
               <label>PO Type:</label>
               <span>${printContent.header.po_type || '—'}</span>
-            </div>
-            <div>
-              <label>Vendor:</label>
-              <span>${printContent.header.vendors?.vendor_name || printContent.header.vendor_id || '—'}</span>
             </div>
             <div>
               <label>IGP Number:</label>

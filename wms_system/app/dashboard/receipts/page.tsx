@@ -329,99 +329,110 @@ export default function ReceiptsPage() {
               ) : loading ? (
                 <div className="py-8 text-sm text-muted-foreground text-center">Loading receipts...</div>
               ) : (
-                <div className="rounded-md border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Receipt ID</TableHead>
-                        <TableHead>Date</TableHead>
-                        <TableHead>PO Number</TableHead>
-                        <TableHead>PO Type</TableHead>
-                        <TableHead>Project</TableHead>
-                        <TableHead>Vendor</TableHead>
-                        <TableHead>IGP Number</TableHead>
-                        <TableHead>SO Number</TableHead>
-                        <TableHead>Notes</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="w-[100px]">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredReceipts.length ? (
-                        filteredReceipts.map((r) => (
-                          <TableRow key={r.receipt_id} className="cursor-pointer" onClick={() => { setViewId(r.receipt_id); setViewOpen(true); }}>
-                            <TableCell className="font-medium">{r.receipt_id}</TableCell>
-                            <TableCell>{new Date(r.created_at).toLocaleString()}</TableCell>
-                            <TableCell>{r.po_number}</TableCell>
-                            <TableCell>{r.po_type || ""}</TableCell>
-                            <TableCell>{r.project_name || r.project_code || ""}</TableCell>
-                            <TableCell>{r.vendor_name || ""}</TableCell>
-                            <TableCell>{r.igp_number || ""}</TableCell>
-                            <TableCell>{r.so_number || ""}</TableCell>
-                            <TableCell className="max-w-[240px] truncate" title={r.notes || ""}>{r.notes || ""}</TableCell>
-                            <TableCell>
-                              {r.reversed ? (
-                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-red-100 text-red-800">
-                                  Reversed
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
-                                  Confirmed
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell onClick={(e) => e.stopPropagation()}>
-                              <div className="flex items-center gap-1">
-                                <Button 
-                                  variant="outline" 
-                                  size="icon" 
-                                  className="h-8 w-8" 
-                                  title="Print"
-                                  onClick={() => handlePrint(r.receipt_id)}
-                                >
-                                  <Printer className="h-4 w-4" />
-                                </Button>
-                                {!r.reversed && (
-                                  <>
-                                    <Button 
-                                      variant="outline" 
-                                      size="icon" 
-                                      className="h-8 w-8" 
-                                      title="Edit Receipt"
-                                      onClick={() => {
-                                        setEditReceiptId(r.receipt_id);
-                                        setEditOpen(true);
-                                      }}
-                                    >
-                                      <Pencil className="h-4 w-4" />
-                                    </Button>
-                                    <Button 
-                                      variant="outline" 
-                                      size="icon" 
-                                      className="h-8 w-8" 
-                                      title="Reverse Receipt"
-                                      onClick={() => handleReverseReceipt(r.receipt_id)}
-                                    >
-                                      <RotateCcw className="h-4 w-4" />
-                                    </Button>
-                                  </>
-                                )}
-                              </div>
-                            </TableCell>
+                <>
+                  {/* Results count */}
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm text-muted-foreground">
+                      Showing {filteredReceipts.length} of {receipts.length} receipts
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border">
+                    <div className="max-h-[600px] overflow-auto">
+                      <Table>
+                        <TableHeader className="sticky top-0 bg-background z-10">
+                          <TableRow>
+                            <TableHead>Receipt ID</TableHead>
+                            <TableHead>Date</TableHead>
+                            <TableHead>PO Number</TableHead>
+                            <TableHead>PO Type</TableHead>
+                            <TableHead>Project</TableHead>
+                            <TableHead>Vendor</TableHead>
+                            <TableHead>IGP Number</TableHead>
+                            <TableHead>SO Number</TableHead>
+                            <TableHead>Notes</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead className="w-[100px]">Actions</TableHead>
                           </TableRow>
-                        ))
-                      ) : (
-                        <TableRow>
-                          <TableCell colSpan={11} className="h-24 text-center text-sm text-muted-foreground">
-                            {receipts.length === 0 
-                              ? "No receipts found." 
-                              : "No receipts match your search criteria."}
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredReceipts.length ? (
+                            filteredReceipts.map((r) => (
+                              <TableRow key={r.receipt_id} className="cursor-pointer hover:bg-muted/50" onClick={() => { setViewId(r.receipt_id); setViewOpen(true); }}>
+                                <TableCell className="font-medium">{r.receipt_id}</TableCell>
+                                <TableCell>{new Date(r.created_at).toLocaleString()}</TableCell>
+                                <TableCell>{r.po_number}</TableCell>
+                                <TableCell>{r.po_type || ""}</TableCell>
+                                <TableCell>{r.project_name || r.project_code || ""}</TableCell>
+                                <TableCell>{r.vendor_name || ""}</TableCell>
+                                <TableCell>{r.igp_number || ""}</TableCell>
+                                <TableCell>{r.so_number || ""}</TableCell>
+                                <TableCell className="max-w-[240px] truncate" title={r.notes || ""}>{r.notes || ""}</TableCell>
+                                <TableCell>
+                                  {r.reversed ? (
+                                    <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-red-100 text-red-800">
+                                      Reversed
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
+                                      Confirmed
+                                    </span>
+                                  )}
+                                </TableCell>
+                                <TableCell onClick={(e) => e.stopPropagation()}>
+                                  <div className="flex items-center gap-1">
+                                    <Button 
+                                      variant="outline" 
+                                      size="icon" 
+                                      className="h-8 w-8" 
+                                      title="Print"
+                                      onClick={() => handlePrint(r.receipt_id)}
+                                    >
+                                      <Printer className="h-4 w-4" />
+                                    </Button>
+                                    {!r.reversed && (
+                                      <>
+                                        <Button 
+                                          variant="outline" 
+                                          size="icon" 
+                                          className="h-8 w-8" 
+                                          title="Edit Receipt"
+                                          onClick={() => {
+                                            setEditReceiptId(r.receipt_id);
+                                            setEditOpen(true);
+                                          }}
+                                        >
+                                          <Pencil className="h-4 w-4" />
+                                        </Button>
+                                        <Button 
+                                          variant="outline" 
+                                          size="icon" 
+                                          className="h-8 w-8" 
+                                          title="Reverse Receipt"
+                                          onClick={() => handleReverseReceipt(r.receipt_id)}
+                                        >
+                                          <RotateCcw className="h-4 w-4" />
+                                        </Button>
+                                      </>
+                                    )}
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            ))
+                          ) : (
+                            <TableRow>
+                              <TableCell colSpan={11} className="h-24 text-center text-sm text-muted-foreground">
+                                {receipts.length === 0 
+                                  ? "No receipts found." 
+                                  : "No receipts match your search criteria."}
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                </>
               )}
             </TabsContent>
 
