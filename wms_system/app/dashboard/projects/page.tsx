@@ -831,64 +831,54 @@ export default function ProjectsPage() {
       setInventoryProjectsLoading(true);
       const supabase = await createClient();
       
-      // Get all items with quantity > 0, grouped by project
-      const { data: itemsData, error: itemsError } = await supabase
-        .from("items")
-        .select(`
-          project_code,
-          quantity,
-          projects:projects!project_code (
-            project_name,
-            project_status
-          )
-        `)
-        .gt("quantity", 0);
+      // Get all projects first
+      const { data: projectsData, error: projectsError } = await supabase
+        .from("projects")
+        .select("project_code, project_name, project_status")
+        .neq("project_name", "WH6");
 
-      if (itemsError) throw itemsError;
+      if (projectsError) throw projectsError;
 
-      // Aggregate by project
-      const projectMap = new Map<string, {
+      // For each project, get item count and total quantity
+      const projectsWithItems: Array<{
         project_code: string;
         project_name: string;
         project_status: string;
         total_quantity: number;
         item_count: number;
-      }>();
+      }> = [];
 
-      (itemsData || []).forEach((item: { 
-        project_code: number | null; 
-        quantity: number | null;
-        projects: { project_name: string; project_status: string } | { project_name: string; project_status: string }[] | null;
-      }) => {
-        if (!item.project_code) return;
-        
-        const projectCode = String(item.project_code);
-        const project = Array.isArray(item.projects) ? item.projects[0] : item.projects;
-        const projectName = project?.project_name || projectCode;
-        
-        // Exclude WH6 project
-        if (projectName === "WH6" || projectCode === "WH6") return;
-        
-        const existing = projectMap.get(projectCode);
-        if (existing) {
-          existing.total_quantity += item.quantity || 0;
-          existing.item_count += 1;
-        } else {
-          projectMap.set(projectCode, {
-            project_code: projectCode,
-            project_name: projectName,
-            project_status: project?.project_status || "UNKNOWN",
-            total_quantity: item.quantity || 0,
-            item_count: 1,
-          });
+      for (const project of (projectsData || [])) {
+        // Count items and sum quantities for this project
+        const { data: itemsData, error: itemsError } = await supabase
+          .from("items")
+          .select("id, quantity")
+          .eq("project_code", project.project_code)
+          .gt("quantity", 0);
+
+        if (itemsError) {
+          console.error(`Error fetching items for project ${project.project_code}:`, itemsError);
+          continue;
         }
-      });
 
-      // Convert to array and sort by total quantity descending
-      const projectsList = Array.from(projectMap.values())
-        .sort((a, b) => b.total_quantity - a.total_quantity);
+        const items = itemsData || [];
+        if (items.length === 0) continue; // Skip projects with no items in stock
 
-      setProjectsWithInventory(projectsList);
+        const totalQuantity = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
+        
+        projectsWithItems.push({
+          project_code: String(project.project_code),
+          project_name: project.project_name,
+          project_status: project.project_status || "UNKNOWN",
+          total_quantity: totalQuantity,
+          item_count: items.length,
+        });
+      }
+
+      // Sort by total quantity descending
+      projectsWithItems.sort((a, b) => b.total_quantity - a.total_quantity);
+
+      setProjectsWithInventory(projectsWithItems);
     } catch (err: unknown) {
       console.error("Error fetching projects with inventory:", err);
       setProjectsWithInventory([]);
