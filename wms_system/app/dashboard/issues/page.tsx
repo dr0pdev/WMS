@@ -11,7 +11,7 @@ import { IssueDetailModal } from "@/components/issue-detail-modal";
 import { EditIssueModal } from "@/components/edit-issue-modal";
 import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
 import { printIssue } from "@/components/issue-print-modal";
-import { printTempIssue } from "@/components/temp-issue-print-modal";
+import { printTempIssue, printTempIssuesByPerson } from "@/components/temp-issue-print-modal";
 import { Pencil } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -834,6 +834,17 @@ export default function IssuesPage() {
                         className="max-w-xs"
                       />
                     </div>
+                    {debouncedSearchIssuedTo.trim() && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => printTempIssuesByPerson(debouncedSearchIssuedTo.trim())}
+                        title="Print all temp issues for this person"
+                      >
+                        <Printer className="h-4 w-4 mr-1" />
+                        Print All for Person
+                      </Button>
+                    )}
                     {(searchIssuedTo || searchStatus) && (
                       <Button
                         variant="outline"

@@ -19,6 +19,7 @@ type TempIssueLine = {
   returned_quantity: number;
   description: string | null;
   uom: string | null;
+  serials?: string[];
 };
 
 type TempIssueHeader = {
@@ -134,7 +135,7 @@ export function TempIssueDetailModal({ open, onClose, tempIssueId }: TempIssueDe
             project_name: projectName,
           });
 
-          const mappedLines = ((linesData as unknown) as Array<{
+          const mappedLines: TempIssueLine[] = ((linesData as unknown) as Array<{
             temp_issue_line_id: number;
             part_number: string;
             quantity: number | null;
@@ -147,6 +148,28 @@ export function TempIssueDetailModal({ open, onClose, tempIssueId }: TempIssueDe
             description: itemDetails[line.part_number]?.description || null,
             uom: itemDetails[line.part_number]?.uom || null,
           }));
+
+          // Fetch serial numbers for each line
+          const lineIds = mappedLines.map(l => l.temp_issue_line_id);
+          if (lineIds.length > 0) {
+            const { data: serialsData } = await supabase
+              .from("temp_issue_serials")
+              .select("temp_issue_line_id, serial_number")
+              .in("temp_issue_line_id", lineIds);
+
+            if (serialsData) {
+              const serialsByLine: Record<number, string[]> = {};
+              (serialsData as Array<{ temp_issue_line_id: number; serial_number: string }>).forEach((s) => {
+                if (!serialsByLine[s.temp_issue_line_id]) {
+                  serialsByLine[s.temp_issue_line_id] = [];
+                }
+                serialsByLine[s.temp_issue_line_id].push(s.serial_number);
+              });
+              for (const line of mappedLines) {
+                line.serials = serialsByLine[line.temp_issue_line_id] || [];
+              }
+            }
+          }
           
           setLines(mappedLines);
         }
@@ -246,6 +269,7 @@ export function TempIssueDetailModal({ open, onClose, tempIssueId }: TempIssueDe
                           <TableHead className="text-right">Quantity</TableHead>
                           <TableHead className="text-right">Returned</TableHead>
                           <TableHead className="text-right">Pending</TableHead>
+                          <TableHead>Serial Numbers</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -266,12 +290,25 @@ export function TempIssueDetailModal({ open, onClose, tempIssueId }: TempIssueDe
                                     <span className="text-green-600">0</span>
                                   )}
                                 </TableCell>
+                                <TableCell>
+                                  {line.serials && line.serials.length > 0 ? (
+                                    <div className="space-y-1">
+                                      {line.serials.map((sn, idx) => (
+                                        <div key={idx} className="text-sm bg-muted px-2 py-1 rounded">
+                                          {sn}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted-foreground">—</span>
+                                  )}
+                                </TableCell>
                               </TableRow>
                             );
                           })
                         ) : (
                           <TableRow>
-                            <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
+                            <TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">
                               No items found for this temporary issue.
                             </TableCell>
                           </TableRow>

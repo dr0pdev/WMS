@@ -10,13 +10,18 @@ import { Checkbox } from "@/components/ui/checkbox";
 import dynamic from "next/dynamic";
 import { ItemsTable } from "@/components/items-table";
 import { createClient } from "@/lib/supabase/client";
-import { Package } from "lucide-react";
+import { Package, History } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { parseCSVChunked } from "@/lib/utils/csvParser";
 
 // Code splitting: Lazy load heavy modals
 const AddItemModal = dynamic(() => import("@/components/add-item-modal").then(mod => ({ default: mod.AddItemModal })), {
+  loading: () => <div>Loading...</div>,
+  ssr: false
+});
+
+const ItemHistorySearch = dynamic(() => import("@/components/item-history-search").then(mod => ({ default: mod.ItemHistorySearch })), {
   loading: () => <div>Loading...</div>,
   ssr: false
 });
@@ -41,6 +46,7 @@ type Item = {
 export default function ItemsPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showHistorySearch, setShowHistorySearch] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -278,6 +284,10 @@ export default function ItemsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setShowHistorySearch(true)}>
+            <History className="mr-2 h-4 w-4" />
+            Item History
+          </Button>
           <Button onClick={() => setShowBulkModal(true)}>
             <Package className="mr-2 h-4 w-4" />
             Bulk Manage
@@ -311,6 +321,11 @@ export default function ItemsPage() {
         open={showAddModal} 
         onClose={() => setShowAddModal(false)} 
         onItemAdded={handleItemAdded}
+      />
+
+      <ItemHistorySearch
+        open={showHistorySearch}
+        onClose={() => setShowHistorySearch(false)}
       />
 
       {showBulkModal && (

@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { SerialSelectionModal } from "@/components/serial-selection-modal";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
+import { X, Plus } from "lucide-react";
 
 type AddTemporaryIssueModalProps = {
   open: boolean;
@@ -26,13 +26,6 @@ type ItemRow = {
   description: string | null;
   uom: string | null;
   quantity: number | null;
-  isSerialized?: boolean;
-};
-
-type SerialRow = {
-  serial_id: number;
-  serial_number: string;
-  part_number: string;
 };
 
 export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTemporaryIssueModalProps) {
@@ -44,15 +37,13 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
   const [loadingItems, setLoadingItems] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedLines, setSelectedLines] = useState<Record<string, string>>({});
-  const [selectedSerials, setSelectedSerials] = useState<Record<string, number[]>>({});
-  const [, setAvailableSerials] = useState<Record<string, SerialRow[]>>({});
+  const [lineSerials, setLineSerials] = useState<Record<string, string[]>>({});
+  const [serialInputs, setSerialInputs] = useState<Record<string, string>>({});
   const [issuedTo, setIssuedTo] = useState("");
   const [expectedReturnDate, setExpectedReturnDate] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
-  const [serialModalOpen, setSerialModalOpen] = useState(false);
-  const [currentPartForSerial, setCurrentPartForSerial] = useState<string>("");
   const [projectSearch, setProjectSearch] = useState("");
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
 
@@ -63,15 +54,13 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
     setSearch("");
     setItems([]);
     setSelectedLines({});
-    setSelectedSerials({});
-    setAvailableSerials({});
+    setLineSerials({});
+    setSerialInputs({});
     setIssuedTo("");
     setExpectedReturnDate("");
     setNotes("");
     setError(null);
     setPage(0);
-    setSerialModalOpen(false);
-    setCurrentPartForSerial("");
     setProjectSearch("");
     setProjectDropdownOpen(false);
 
@@ -133,39 +122,7 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
           quantity: r.quantity ?? null,
         }));
         
-        // Check which items have serials
-        const partNumbers = itemsData.map(item => item.part_number);
-        if (partNumbers.length > 0) {
-          const { data: serialsData } = await supabase
-            .from("item_serials")
-            .select("serial_id, serial_number, part_number")
-            .in("part_number", partNumbers)
-            .eq("project_code", Number(projectCode));
-          
-          // Group serials by part number
-          const serialsByPart: Record<string, SerialRow[]> = {};
-          (serialsData as Array<{ serial_id: number; serial_number: string; part_number: string }> || []).forEach((serial) => {
-            if (!serialsByPart[serial.part_number]) {
-              serialsByPart[serial.part_number] = [];
-            }
-            serialsByPart[serial.part_number].push({
-              serial_id: serial.serial_id,
-              serial_number: serial.serial_number,
-              part_number: serial.part_number,
-            });
-          });
-          
-          setAvailableSerials(serialsByPart);
-          
-          // Mark items as serialized if they have serials
-          const itemsWithSerialFlag = itemsData.map(item => ({
-            ...item,
-            isSerialized: !!serialsByPart[item.part_number]?.length,
-          }));
-          setItems(itemsWithSerialFlag);
-        } else {
-          setItems(itemsData);
-        }
+        setItems(itemsData);
       } catch (e: unknown) {
         setError(e instanceof Error ? e.message : "Failed to load items");
       } finally {
@@ -220,15 +177,9 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
       const item = items.find(i => i.part_number === part);
       if (!item) return false;
       if ((item.quantity ?? 0) < qty) return false;
-      
-      // For serialized items, check that serial count matches quantity
-      if (item.isSerialized) {
-        const selectedSerialIds = selectedSerials[part] || [];
-        if (selectedSerialIds.length !== qty) return false;
-      }
     }
     return true;
-  }, [busy, projectCode, issuedTo, expectedReturnDate, selectedLines, selectedSerials, items]);
+  }, [busy, projectCode, issuedTo, expectedReturnDate, selectedLines, items]);
 
   if (!open) return null;
 
@@ -345,23 +296,24 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
               <Table>
                 <TableHeader className="sticky top-0 bg-background z-10">
                   <TableRow>
-                    <TableHead className="w-[200px]">Part Number</TableHead>
+                    <TableHead className="w-[180px]">Part Number</TableHead>
                     <TableHead>Description</TableHead>
-                    <TableHead className="w-[120px]">UOM</TableHead>
-                    <TableHead className="w-[120px] text-right">Qty</TableHead>
-                    <TableHead className="w-[140px]"></TableHead>
+                    <TableHead className="w-[80px]">UOM</TableHead>
+                    <TableHead className="w-[110px] text-right">Qty</TableHead>
+                    <TableHead className="w-[200px]">Serial Numbers</TableHead>
+                    <TableHead className="w-[100px]"></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {!projectCode ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
                         Select a project to view its items.
                       </TableCell>
                     </TableRow>
                   ) : loadingItems ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
                         Loading items...
                       </TableCell>
                     </TableRow>
@@ -383,12 +335,8 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                                 const next = { ...prev };
                                 if (v === "") {
                                   delete next[it.part_number];
-                                  // Clear serials when quantity is cleared
-                                  setSelectedSerials(prevSerials => {
-                                    const nextSerials = { ...prevSerials };
-                                    delete nextSerials[it.part_number];
-                                    return nextSerials;
-                                  });
+                                  setLineSerials(ps => { const n = { ...ps }; delete n[it.part_number]; return n; });
+                                  setSerialInputs(ps => { const n = { ...ps }; delete n[it.part_number]; return n; });
                                 } else {
                                   next[it.part_number] = v;
                                 }
@@ -398,20 +346,67 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                             placeholder="0"
                           />
                           <div className="mt-1 text-xs text-muted-foreground">Avail: {it.quantity ?? 0}</div>
-                          {it.isSerialized && selectedLines[it.part_number] && (
-                            <div className="mt-1">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 text-xs"
-                                onClick={() => {
-                                  setCurrentPartForSerial(it.part_number);
-                                  setSerialModalOpen(true);
-                                }}
-                              >
-                                Select Serials ({selectedSerials[it.part_number]?.length || 0}/{selectedLines[it.part_number]})
-                              </Button>
+                        </TableCell>
+                        <TableCell>
+                          {selectedLines[it.part_number] ? (
+                            <div className="space-y-1">
+                              {(lineSerials[it.part_number] || []).map((sn, idx) => (
+                                <div key={idx} className="flex items-center gap-1">
+                                  <span className="text-xs bg-muted px-2 py-1 rounded flex-1 truncate">{sn}</span>
+                                  <button
+                                    type="button"
+                                    className="text-muted-foreground hover:text-destructive"
+                                    onClick={() => {
+                                      setLineSerials(prev => ({
+                                        ...prev,
+                                        [it.part_number]: (prev[it.part_number] || []).filter((_, i) => i !== idx),
+                                      }));
+                                    }}
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ))}
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  className="h-7 text-xs"
+                                  placeholder="Serial #"
+                                  value={serialInputs[it.part_number] || ""}
+                                  onChange={(e) => setSerialInputs(prev => ({ ...prev, [it.part_number]: e.target.value }))}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      const val = (serialInputs[it.part_number] || "").trim();
+                                      if (!val) return;
+                                      setLineSerials(prev => ({
+                                        ...prev,
+                                        [it.part_number]: [...(prev[it.part_number] || []), val],
+                                      }));
+                                      setSerialInputs(prev => ({ ...prev, [it.part_number]: "" }));
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 w-7 p-0"
+                                  onClick={() => {
+                                    const val = (serialInputs[it.part_number] || "").trim();
+                                    if (!val) return;
+                                    setLineSerials(prev => ({
+                                      ...prev,
+                                      [it.part_number]: [...(prev[it.part_number] || []), val],
+                                    }));
+                                    setSerialInputs(prev => ({ ...prev, [it.part_number]: "" }));
+                                  }}
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </Button>
+                              </div>
                             </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
                           )}
                         </TableCell>
                         <TableCell className="text-right">
@@ -423,6 +418,8 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                                 const next = { ...prev };
                                 if (next[it.part_number]) {
                                   delete next[it.part_number];
+                                  setLineSerials(ps => { const n = { ...ps }; delete n[it.part_number]; return n; });
+                                  setSerialInputs(ps => { const n = { ...ps }; delete n[it.part_number]; return n; });
                                 } else {
                                   next[it.part_number] = "";
                                 }
@@ -437,7 +434,7 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
                         No items match your search.
                       </TableCell>
                     </TableRow>
@@ -584,9 +581,10 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                     returned_quantity: 0,
                   }));
                   
-                  const { error: linesErr } = await supabase
+                  const { data: insertedLines, error: linesErr } = await supabase
                     .from("temp_issues_lines")
-                    .insert(lineRows);
+                    .insert(lineRows)
+                    .select("temp_issue_line_id, part_number");
                   if (linesErr) {
                     // Rollback stock if lines insert fails
                     for (const update of stockUpdates) {
@@ -603,8 +601,24 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                     throw new Error(`Failed to create issue lines: ${linesErr.message}`);
                   }
 
-                  // Save serial selections for serialized items (if needed in future)
-                  // Note: temp_issues_lines doesn't have serial tracking, but we can add it later if needed
+                  // Save serial numbers for items
+                  if (insertedLines) {
+                    for (const line of insertedLines) {
+                      const serials = lineSerials[line.part_number];
+                      if (serials && serials.length > 0) {
+                        const serialRows = serials.map(sn => ({
+                          temp_issue_line_id: line.temp_issue_line_id,
+                          serial_number: sn,
+                        }));
+                        const { error: serialErr } = await supabase
+                          .from("temp_issue_serials")
+                          .insert(serialRows);
+                        if (serialErr) {
+                          console.error("Failed to save temp issue serials:", serialErr.message);
+                        }
+                      }
+                    }
+                  }
 
                   toast.success("Temporary issue created successfully");
                   onIssueAdded?.();
@@ -620,23 +634,6 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
         </Card>
       </div>
 
-      <SerialSelectionModal
-        open={serialModalOpen}
-        onClose={() => {
-          setSerialModalOpen(false);
-          setCurrentPartForSerial("");
-        }}
-        onConfirm={(selectedSerialIds) => {
-          setSelectedSerials(prev => ({
-            ...prev,
-            [currentPartForSerial]: selectedSerialIds,
-          }));
-        }}
-        partNumber={currentPartForSerial}
-        projectCode={projectCode}
-        requiredQuantity={Number(selectedLines[currentPartForSerial]) || 0}
-        alreadySelected={selectedSerials[currentPartForSerial] || []}
-      />
     </div>
   );
 }

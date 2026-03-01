@@ -1,0 +1,583 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { createClient } from "@/lib/supabase/client";
+import { Search, X, Package, ArrowRight, Loader2 } from "lucide-react";
+import { useDebounce } from "@/lib/hooks/useDebounce";
+import { ReceiptViewModal } from "@/components/receipt-view-modal";
+import { IssueDetailModal } from "@/components/issue-detail-modal";
+
+type ItemHistorySearchProps = {
+  open: boolean;
+  onClose: () => void;
+};
+
+type SearchResult = {
+  id: number;
+  part_number: string;
+  description: string;
+  uom: string;
+  quantity: number;
+  project_code: string | null;
+  item_group_name: string | null;
+  project_name: string | null;
+};
+
+type ReceiptRecord = {
+  receipt_id: number;
+  receipt_date: string;
+  po_number: string | null;
+  igp_number: string | null;
+  quantity: number;
+  vendor_name: string | null;
+  project_code: string | null;
+  project_name: string | null;
+};
+
+type IssueRecord = {
+  issue_id: number;
+  issue_date: string;
+  ogp_number: string | null;
+  dc_number: string | null;
+  quantity: number;
+  project_code: string | null;
+  project_name: string | null;
+};
+
+export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const debouncedQuery = useDebounce(searchQuery, 300);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  const [selectedPartNumber, setSelectedPartNumber] = useState<string | null>(null);
+  const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
+  const [issues, setIssues] = useState<IssueRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [totalQuantity, setTotalQuantity] = useState(0);
+  const [selectedItem, setSelectedItem] = useState<SearchResult | null>(null);
+
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [selectedReceiptId, setSelectedReceiptId] = useState<number | null>(null);
+  const [issueModalOpen, setIssueModalOpen] = useState(false);
+  const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setSearchQuery("");
+      setSearchResults([]);
+      setSelectedPartNumber(null);
+      setReceipts([]);
+      setIssues([]);
+      setSelectedItem(null);
+      setTotalQuantity(0);
+      return;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!debouncedQuery.trim() || !open) {
+      setSearchResults([]);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      setSearching(true);
+      try {
+        const supabase = await createClient();
+        const query = debouncedQuery.trim();
+
+        const { data, error } = await supabase
+          .from("items")
+          .select(`
+            id,
+            part_number,
+            description,
+            uom,
+            quantity,
+            project_code,
+            item_groups:item_groups!item_group_id ( name ),
+            projects:projects!project_code ( project_name )
+          `)
+          .or(`part_number.ilike.%${query}%,description.ilike.%${query}%`)
+          .order("part_number", { ascending: true })
+          .limit(50);
+
+        if (error) throw error;
+        if (cancelled) return;
+
+        const results: SearchResult[] = (data || []).map((item: Record<string, unknown>) => {
+          const ig = Array.isArray(item.item_groups) ? item.item_groups[0] : item.item_groups;
+          const proj = Array.isArray(item.projects) ? item.projects[0] : item.projects;
+          return {
+            id: item.id as number,
+            part_number: item.part_number as string,
+            description: item.description as string,
+            uom: item.uom as string,
+            quantity: item.quantity as number,
+            project_code: item.project_code as string | null,
+            item_group_name: (ig as { name: string } | null)?.name || null,
+            project_name: (proj as { project_name: string } | null)?.project_name || null,
+          };
+        });
+
+        const uniqueMap = new Map<string, SearchResult>();
+        for (const r of results) {
+          if (!uniqueMap.has(r.part_number)) {
+            uniqueMap.set(r.part_number, r);
+          } else {
+            const existing = uniqueMap.get(r.part_number)!;
+            existing.quantity += r.quantity;
+          }
+        }
+
+        setSearchResults(Array.from(uniqueMap.values()));
+      } catch {
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [debouncedQuery, open]);
+
+  const loadHistory = async (partNumber: string, item: SearchResult) => {
+    setSelectedPartNumber(partNumber);
+    setSelectedItem(item);
+    setHistoryLoading(true);
+    setReceipts([]);
+    setIssues([]);
+
+    try {
+      const supabase = await createClient();
+
+      const { data: itemsData } = await supabase
+        .from("items")
+        .select("id, quantity")
+        .eq("part_number", partNumber);
+
+      const itemIds = (itemsData || []).map((i: { id: number }) => i.id);
+      const total = (itemsData || []).reduce((s: number, i: { quantity: number }) => s + i.quantity, 0);
+      setTotalQuantity(total);
+
+      if (itemIds.length === 0) {
+        setHistoryLoading(false);
+        return;
+      }
+
+      const [receiptRes, issueRes] = await Promise.all([
+        supabase
+          .from("receipt_lines")
+          .select(`
+            receipt_id,
+            quantity,
+            item_id,
+            receipt_headers:receipt_headers!inner (
+              created_at,
+              po_number,
+              igp_number,
+              project_code,
+              vendors:vendors ( vendor_name ),
+              projects:projects!project_code ( project_name )
+            )
+          `)
+          .in("item_id", itemIds)
+          .order("receipt_id", { ascending: false }),
+        supabase
+          .from("issues_lines")
+          .select(`
+            issue_id,
+            quantity,
+            item_id,
+            issues_headers:issues_headers!inner (
+              issue_date,
+              ogp_number,
+              dc_number,
+              project_code,
+              projects:projects ( project_name )
+            )
+          `)
+          .in("item_id", itemIds)
+          .order("issue_id", { ascending: false }),
+      ]);
+
+      if (receiptRes.data) {
+        setReceipts(receiptRes.data.map((r: Record<string, unknown>) => {
+          const rh = Array.isArray(r.receipt_headers) ? (r.receipt_headers as Record<string, unknown>[])[0] : r.receipt_headers as Record<string, unknown> | null;
+          const vendor = rh ? (Array.isArray(rh.vendors) ? (rh.vendors as { vendor_name: string }[])[0] : rh.vendors as { vendor_name: string } | null) : null;
+          const proj = rh ? (Array.isArray(rh.projects) ? (rh.projects as { project_name: string }[])[0] : rh.projects as { project_name: string } | null) : null;
+          return {
+            receipt_id: r.receipt_id as number,
+            receipt_date: (rh?.created_at as string) || "",
+            po_number: (rh?.po_number as string) || null,
+            igp_number: (rh?.igp_number as string) || null,
+            quantity: (r.quantity as number) || 0,
+            vendor_name: vendor?.vendor_name || null,
+            project_code: (rh?.project_code as string) || null,
+            project_name: proj?.project_name || null,
+          };
+        }));
+      }
+
+      if (issueRes.data) {
+        setIssues(issueRes.data.map((i: Record<string, unknown>) => {
+          const ih = Array.isArray(i.issues_headers) ? (i.issues_headers as Record<string, unknown>[])[0] : i.issues_headers as Record<string, unknown> | null;
+          const proj = ih ? (Array.isArray(ih.projects) ? (ih.projects as { project_name: string }[])[0] : ih.projects as { project_name: string } | null) : null;
+          return {
+            issue_id: i.issue_id as number,
+            issue_date: (ih?.issue_date as string) || "",
+            ogp_number: (ih?.ogp_number as string) || null,
+            dc_number: (ih?.dc_number as string) || null,
+            quantity: (i.quantity as number) || 0,
+            project_code: (ih?.project_code as string) || null,
+            project_name: proj?.project_name || null,
+          };
+        }));
+      }
+    } catch {
+      // silently fail
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+        <div className="relative z-10 w-full max-w-5xl max-h-[90vh] overflow-hidden">
+          <Card className="flex flex-col max-h-[90vh]">
+            <CardHeader className="flex-row items-center justify-between border-b flex-shrink-0">
+              <div className="flex items-center gap-2">
+                <Search className="h-5 w-5" />
+                <CardTitle>Item History Search</CardTitle>
+              </div>
+              <Button variant="outline" size="sm" onClick={onClose}>
+                <X className="h-4 w-4 mr-2" />
+                Close
+              </Button>
+            </CardHeader>
+            <CardContent className="p-0 flex-1 overflow-hidden flex flex-col">
+              <div className="p-4 border-b">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by part number or description..."
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setSelectedPartNumber(null);
+                    }}
+                    className="pl-9"
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-hidden flex">
+                {/* Search Results Panel */}
+                <div className={`border-r overflow-y-auto flex-shrink-0 ${selectedPartNumber ? "w-72" : "w-full"}`}>
+                  {searching ? (
+                    <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                      Searching...
+                    </div>
+                  ) : searchResults.length > 0 ? (
+                    <div className="divide-y">
+                      {searchResults.map((item) => (
+                        <button
+                          key={item.part_number}
+                          className={`w-full text-left px-4 py-3 hover:bg-muted/50 transition-colors ${
+                            selectedPartNumber === item.part_number ? "bg-muted" : ""
+                          }`}
+                          onClick={() => loadHistory(item.part_number, item)}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-sm">{item.part_number}</span>
+                            <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{item.description}</p>
+                          <div className="flex items-center gap-2 mt-1">
+                            <Badge variant="secondary" className="text-xs px-1.5 py-0">
+                              Qty: {item.quantity}
+                            </Badge>
+                            {item.item_group_name && (
+                              <Badge variant="outline" className="text-xs px-1.5 py-0">
+                                {item.item_group_name}
+                              </Badge>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : debouncedQuery.trim() ? (
+                    <div className="flex flex-col items-center justify-center py-12 text-sm text-muted-foreground">
+                      <Package className="h-8 w-8 mb-2 opacity-50" />
+                      No items found
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center py-12 text-sm text-muted-foreground">
+                      <Search className="h-8 w-8 mb-2 opacity-50" />
+                      Type to search for items
+                    </div>
+                  )}
+                </div>
+
+                {/* History Panel */}
+                {selectedPartNumber && (
+                  <div className="flex-1 overflow-y-auto p-4">
+                    {historyLoading ? (
+                      <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                        Loading history...
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {/* Item Summary */}
+                        <div className="p-3 bg-muted/50 rounded-lg">
+                          <div className="flex items-center gap-2 mb-1">
+                            <Package className="h-4 w-4" />
+                            <span className="font-semibold text-sm">{selectedPartNumber}</span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">{selectedItem?.description}</p>
+                          <div className="flex gap-3 mt-2 text-xs">
+                            <span>UOM: <strong>{selectedItem?.uom}</strong></span>
+                            <span>Total Qty: <strong>{totalQuantity}</strong></span>
+                          </div>
+                        </div>
+
+                        <Tabs defaultValue="all">
+                          <TabsList>
+                            <TabsTrigger value="all">
+                              All ({receipts.length + issues.length})
+                            </TabsTrigger>
+                            <TabsTrigger value="receipts">
+                              Receipts ({receipts.length})
+                            </TabsTrigger>
+                            <TabsTrigger value="issues">
+                              Issues ({issues.length})
+                            </TabsTrigger>
+                          </TabsList>
+
+                          <TabsContent value="all" className="mt-3">
+                            <HistoryList
+                              receipts={receipts}
+                              issues={issues}
+                              onReceiptClick={(id) => { setSelectedReceiptId(id); setReceiptModalOpen(true); }}
+                              onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
+                            />
+                          </TabsContent>
+
+                          <TabsContent value="receipts" className="mt-3">
+                            <ReceiptTable
+                              receipts={receipts}
+                              onReceiptClick={(id) => { setSelectedReceiptId(id); setReceiptModalOpen(true); }}
+                            />
+                          </TabsContent>
+
+                          <TabsContent value="issues" className="mt-3">
+                            <IssueTable
+                              issues={issues}
+                              onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
+                            />
+                          </TabsContent>
+                        </Tabs>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      <ReceiptViewModal
+        open={receiptModalOpen}
+        onClose={() => { setReceiptModalOpen(false); setSelectedReceiptId(null); }}
+        receiptId={selectedReceiptId}
+      />
+      <IssueDetailModal
+        open={issueModalOpen}
+        onClose={() => { setIssueModalOpen(false); setSelectedIssueId(null); }}
+        issueId={selectedIssueId}
+      />
+    </>
+  );
+}
+
+type CombinedEntry = {
+  type: "receipt" | "issue";
+  id: number;
+  date: string;
+  reference: string;
+  quantity: number;
+  project: string;
+  extra: string;
+};
+
+function HistoryList({
+  receipts,
+  issues,
+  onReceiptClick,
+  onIssueClick,
+}: {
+  receipts: ReceiptRecord[];
+  issues: IssueRecord[];
+  onReceiptClick: (id: number) => void;
+  onIssueClick: (id: number) => void;
+}) {
+  const combined: CombinedEntry[] = [
+    ...receipts.map((r) => ({
+      type: "receipt" as const,
+      id: r.receipt_id,
+      date: r.receipt_date,
+      reference: r.igp_number || r.po_number || `R-${r.receipt_id}`,
+      quantity: r.quantity,
+      project: r.project_name || r.project_code || "—",
+      extra: r.vendor_name || "—",
+    })),
+    ...issues.map((i) => ({
+      type: "issue" as const,
+      id: i.issue_id,
+      date: i.issue_date,
+      reference: i.ogp_number || i.dc_number || `I-${i.issue_id}`,
+      quantity: i.quantity,
+      project: i.project_name || i.project_code || "—",
+      extra: i.dc_number || "—",
+    })),
+  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+  if (combined.length === 0) {
+    return (
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        No transaction history found.
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-md border max-h-[400px] overflow-y-auto">
+      <Table>
+        <TableHeader className="sticky top-0 bg-background z-10">
+          <TableRow>
+            <TableHead>Type</TableHead>
+            <TableHead>Date</TableHead>
+            <TableHead>Reference</TableHead>
+            <TableHead>Project</TableHead>
+            <TableHead>Vendor / DC</TableHead>
+            <TableHead className="text-right">Qty</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {combined.map((entry) => (
+            <TableRow
+              key={`${entry.type}-${entry.id}`}
+              className="cursor-pointer hover:bg-muted/50"
+              onClick={() =>
+                entry.type === "receipt" ? onReceiptClick(entry.id) : onIssueClick(entry.id)
+              }
+            >
+              <TableCell>
+                <Badge variant={entry.type === "receipt" ? "default" : "secondary"}>
+                  {entry.type === "receipt" ? "IN" : "OUT"}
+                </Badge>
+              </TableCell>
+              <TableCell className="text-sm">
+                {entry.date ? new Date(entry.date).toLocaleDateString() : "—"}
+              </TableCell>
+              <TableCell className="font-medium text-sm">{entry.reference}</TableCell>
+              <TableCell className="text-sm">{entry.project}</TableCell>
+              <TableCell className="text-sm">{entry.extra}</TableCell>
+              <TableCell className={`text-right font-medium text-sm ${entry.type === "receipt" ? "text-green-600" : "text-red-600"}`}>
+                {entry.type === "receipt" ? "+" : "-"}{entry.quantity}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+function ReceiptTable({ receipts, onReceiptClick }: { receipts: ReceiptRecord[]; onReceiptClick: (id: number) => void }) {
+  if (receipts.length === 0) {
+    return <div className="py-8 text-center text-sm text-muted-foreground">No receipts found.</div>;
+  }
+
+  return (
+    <div className="rounded-md border max-h-[400px] overflow-y-auto">
+      <Table>
+        <TableHeader className="sticky top-0 bg-background z-10">
+          <TableRow>
+            <TableHead>Receipt #</TableHead>
+            <TableHead>Date</TableHead>
+            <TableHead>PO Number</TableHead>
+            <TableHead>IGP Number</TableHead>
+            <TableHead>Vendor</TableHead>
+            <TableHead>Project</TableHead>
+            <TableHead className="text-right">Qty</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {receipts.map((r) => (
+            <TableRow key={r.receipt_id} className="cursor-pointer hover:bg-muted/50" onClick={() => onReceiptClick(r.receipt_id)}>
+              <TableCell className="font-medium">#{r.receipt_id}</TableCell>
+              <TableCell>{r.receipt_date ? new Date(r.receipt_date).toLocaleDateString() : "—"}</TableCell>
+              <TableCell>{r.po_number || "—"}</TableCell>
+              <TableCell>{r.igp_number || "—"}</TableCell>
+              <TableCell>{r.vendor_name || "—"}</TableCell>
+              <TableCell>{r.project_name || r.project_code || "—"}</TableCell>
+              <TableCell className="text-right text-green-600 font-medium">+{r.quantity}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+function IssueTable({ issues, onIssueClick }: { issues: IssueRecord[]; onIssueClick: (id: number) => void }) {
+  if (issues.length === 0) {
+    return <div className="py-8 text-center text-sm text-muted-foreground">No issues found.</div>;
+  }
+
+  return (
+    <div className="rounded-md border max-h-[400px] overflow-y-auto">
+      <Table>
+        <TableHeader className="sticky top-0 bg-background z-10">
+          <TableRow>
+            <TableHead>Issue #</TableHead>
+            <TableHead>Date</TableHead>
+            <TableHead>OGP Number</TableHead>
+            <TableHead>DC Number</TableHead>
+            <TableHead>Project</TableHead>
+            <TableHead className="text-right">Qty</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {issues.map((i) => (
+            <TableRow key={i.issue_id} className="cursor-pointer hover:bg-muted/50" onClick={() => onIssueClick(i.issue_id)}>
+              <TableCell className="font-medium">#{i.issue_id}</TableCell>
+              <TableCell>{i.issue_date ? new Date(i.issue_date).toLocaleDateString() : "—"}</TableCell>
+              <TableCell>{i.ogp_number || "—"}</TableCell>
+              <TableCell>{i.dc_number || "—"}</TableCell>
+              <TableCell>{i.project_name || i.project_code || "—"}</TableCell>
+              <TableCell className="text-right text-red-600 font-medium">-{i.quantity}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}

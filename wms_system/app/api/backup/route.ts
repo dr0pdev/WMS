@@ -80,6 +80,7 @@ BEGIN;
     "issue_serials",
     "temp_issues_headers",
     "temp_issues_lines",
+    "temp_issue_serials",
   ];
 
   try {
