@@ -460,6 +460,16 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                   setError(null);
                   setBusy(true);
                   const supabase = await createClient();
+
+                  // Collect any unsaved serial input text before saving
+                  const finalLineSerials = { ...lineSerials };
+                  for (const [part, input] of Object.entries(serialInputs)) {
+                    const val = input.trim();
+                    if (val && selectedLines[part]) {
+                      if (!finalLineSerials[part]) finalLineSerials[part] = [];
+                      finalLineSerials[part] = [...finalLineSerials[part], val];
+                    }
+                  }
                   
                   // Validate all selected lines against latest stock
                   const entries = Object.entries(selectedLines).filter(([, v]) => String(v).trim() !== "");
@@ -601,10 +611,24 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                     throw new Error(`Failed to create issue lines: ${linesErr.message}`);
                   }
 
+                  // Resolve the final line list — re-fetch if .select() returned nothing
+                  let resolvedLines = insertedLines as Array<{ temp_issue_line_id: number; part_number: string }> | null;
+                  if (!resolvedLines || resolvedLines.length === 0) {
+                    const { data: refetchedLines, error: refetchErr } = await supabase
+                      .from("temp_issues_lines")
+                      .select("temp_issue_line_id, part_number")
+                      .eq("temp_issue_id", headerId);
+                    if (refetchErr) {
+                      console.error("Failed to refetch lines:", refetchErr.message);
+                    }
+                    resolvedLines = (refetchedLines as Array<{ temp_issue_line_id: number; part_number: string }>) || [];
+                  }
+
                   // Save serial numbers for items
-                  if (insertedLines) {
-                    for (const line of insertedLines) {
-                      const serials = lineSerials[line.part_number];
+                  const serialErrors: string[] = [];
+                  if (resolvedLines && resolvedLines.length > 0) {
+                    for (const line of resolvedLines) {
+                      const serials = finalLineSerials[line.part_number];
                       if (serials && serials.length > 0) {
                         const serialRows = serials.map(sn => ({
                           temp_issue_line_id: line.temp_issue_line_id,
@@ -615,12 +639,17 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
                           .insert(serialRows);
                         if (serialErr) {
                           console.error("Failed to save temp issue serials:", serialErr.message);
+                          serialErrors.push(`${line.part_number}: ${serialErr.message}`);
                         }
                       }
                     }
                   }
 
-                  toast.success("Temporary issue created successfully");
+                  if (serialErrors.length > 0) {
+                    toast.warning(`Temporary issue created, but some serial numbers failed to save: ${serialErrors.join("; ")}`);
+                  } else {
+                    toast.success("Temporary issue created successfully");
+                  }
                   onIssueAdded?.();
                   setBusy(false);
                   onClose();

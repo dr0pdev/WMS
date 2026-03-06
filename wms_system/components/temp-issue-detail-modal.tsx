@@ -152,12 +152,16 @@ export function TempIssueDetailModal({ open, onClose, tempIssueId }: TempIssueDe
           // Fetch serial numbers for each line
           const lineIds = mappedLines.map(l => l.temp_issue_line_id);
           if (lineIds.length > 0) {
-            const { data: serialsData } = await supabase
+            const { data: serialsData, error: serialsError } = await supabase
               .from("temp_issue_serials")
               .select("temp_issue_line_id, serial_number")
               .in("temp_issue_line_id", lineIds);
 
-            if (serialsData) {
+            if (serialsError) {
+              console.error("Failed to fetch temp issue serials:", serialsError.message);
+            }
+
+            if (serialsData && serialsData.length > 0) {
               const serialsByLine: Record<number, string[]> = {};
               (serialsData as Array<{ temp_issue_line_id: number; serial_number: string }>).forEach((s) => {
                 if (!serialsByLine[s.temp_issue_line_id]) {

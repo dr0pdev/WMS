@@ -116,12 +116,16 @@ export async function printTempIssue(tempIssueId: number) {
     // Fetch serial numbers for each line
     const lineIds = lines.map(l => l.temp_issue_line_id);
     if (lineIds.length > 0) {
-      const { data: serialsData } = await supabase
+      const { data: serialsData, error: serialsError } = await supabase
         .from("temp_issue_serials")
         .select("temp_issue_line_id, serial_number")
         .in("temp_issue_line_id", lineIds);
 
-      if (serialsData) {
+      if (serialsError) {
+        console.error("Failed to fetch temp issue serials for print:", serialsError.message);
+      }
+
+      if (serialsData && serialsData.length > 0) {
         const serialsByLine: Record<number, string[]> = {};
         (serialsData as Array<{ temp_issue_line_id: number; serial_number: string }>).forEach((s) => {
           if (!serialsByLine[s.temp_issue_line_id]) {
@@ -508,11 +512,14 @@ export async function printTempIssuesByPerson(issuedTo: string) {
 
       const lineIds = lines.map(l => l.temp_issue_line_id);
       if (lineIds.length > 0) {
-        const { data: serialsData } = await supabase
+        const { data: serialsData, error: serialsFetchErr } = await supabase
           .from("temp_issue_serials")
           .select("temp_issue_line_id, serial_number")
           .in("temp_issue_line_id", lineIds);
-        if (serialsData) {
+        if (serialsFetchErr) {
+          console.error("Failed to fetch temp issue serials for person print:", serialsFetchErr.message);
+        }
+        if (serialsData && serialsData.length > 0) {
           const serialsByLine: Record<number, string[]> = {};
           (serialsData as Array<{ temp_issue_line_id: number; serial_number: string }>).forEach((s) => {
             if (!serialsByLine[s.temp_issue_line_id]) serialsByLine[s.temp_issue_line_id] = [];
