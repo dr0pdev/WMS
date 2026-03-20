@@ -9,6 +9,7 @@ import { AddIssueModal } from "@/components/add-issue-modal";
 import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
 import { EditIssueModal } from "@/components/edit-issue-modal";
+import { EditTemporaryIssueModal } from "@/components/edit-temporary-issue-modal";
 import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
 import { printIssue } from "@/components/issue-print-modal";
 import { printTempIssue, printTempIssuesByPerson } from "@/components/temp-issue-print-modal";
@@ -42,6 +43,8 @@ export default function IssuesPage() {
   const [editIssueId, setEditIssueId] = useState<number | null>(null);
   const [tempDetailOpen, setTempDetailOpen] = useState(false);
   const [selectedTempIssueId, setSelectedTempIssueId] = useState<number | null>(null);
+  const [editTempOpen, setEditTempOpen] = useState(false);
+  const [editTempIssueId, setEditTempIssueId] = useState<number | null>(null);
   const [searchOgp, setSearchOgp] = useState("");
   const [searchDc, setSearchDc] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
@@ -954,6 +957,19 @@ export default function IssuesPage() {
                                           size="sm"
                                           onClick={(e) => {
                                             e.stopPropagation();
+                                            setEditTempIssueId(temp.temp_issue_id);
+                                            setEditTempOpen(true);
+                                          }}
+                                          className="h-8 w-8 p-0"
+                                          title="Edit Temporary Issue"
+                                        >
+                                          <Pencil className="h-4 w-4" />
+                                        </Button>
+                                        <Button
+                                          variant="outline"
+                                          size="sm"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
                                             handleExtendTempIssue(temp.temp_issue_id);
                                           }}
                                           className="h-8"
@@ -1037,6 +1053,18 @@ export default function IssuesPage() {
           setEditIssueId(null);
         }}
         issueId={editIssueId}
+        onIssueUpdated={() => {
+          setRefreshKey(prev => prev + 1);
+        }}
+      />
+
+      <EditTemporaryIssueModal
+        open={editTempOpen}
+        onClose={() => {
+          setEditTempOpen(false);
+          setEditTempIssueId(null);
+        }}
+        tempIssueId={editTempIssueId}
         onIssueUpdated={() => {
           setRefreshKey(prev => prev + 1);
         }}

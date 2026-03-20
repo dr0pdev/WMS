@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, Fragment } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ import { Printer, Search, FileText, Package, User, RefreshCw, Layers } from "luc
 import { toast } from "sonner";
 
 type SupabaseClient = ReturnType<typeof createClient>;
-type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor" | "daily_in_out" | "item_group_summary";
+type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor" | "daily_in_out" | "item_group_summary" | "person_items_report";
 
 // Type guard helpers for Supabase responses
 function isArray<T>(value: T | T[] | null | undefined): value is T[] {
@@ -244,6 +244,34 @@ type ItemGroupSummaryData = {
   }>;
 };
 
+type PersonItemsReportData = {
+  personName: string;
+  items: Array<{
+    part_number: string;
+    description: string | null;
+    uom: string | null;
+    project_name: string | null;
+    total_issued: number;
+    total_returned: number;
+    pending: number;
+    serials: string[];
+    issues: Array<{
+      temp_issue_id: number;
+      issue_time: string;
+      quantity: number;
+      returned_quantity: number;
+      status: string | null;
+    }>;
+  }>;
+  summary: {
+    total_issues: number;
+    total_items: number;
+    total_issued: number;
+    total_returned: number;
+    total_pending: number;
+  };
+};
+
 export function PrintEditor() {
   const [documentType, setDocumentType] = useState<DocumentType>("receipt");
   const [recordId, setRecordId] = useState<string>("");
@@ -278,6 +306,11 @@ export function PrintEditor() {
 
   // Item Group Summary state
   const [itemGroupSummaryData, setItemGroupSummaryData] = useState<ItemGroupSummaryData | null>(null);
+
+  // Person Items Report state
+  const [personItemsReportData, setPersonItemsReportData] = useState<PersonItemsReportData | null>(null);
+  const [selectedPersonName, setSelectedPersonName] = useState<string>("");
+  const [personOptions, setPersonOptions] = useState<string[]>([]);
 
   // Load options for dropdowns
   useEffect(() => {
@@ -322,6 +355,14 @@ export function PrintEditor() {
         // No options needed for daily in/out - uses date picker
       } else if (documentType === "item_group_summary") {
         // No options needed for item group summary - fetches all items
+      } else if (documentType === "person_items_report") {
+        const { data } = await supabase
+          .from("temp_issues_headers")
+          .select("issued_to")
+          .not("issued_to", "is", null)
+          .order("issued_to", { ascending: true });
+        const uniqueNames = [...new Set((data || []).map((d: { issued_to: string }) => d.issued_to).filter(Boolean))];
+        setPersonOptions(uniqueNames as string[]);
       }
     };
 
@@ -342,6 +383,11 @@ export function PrintEditor() {
       }
     } else if (documentType === "item_group_summary") {
       // No validation needed - fetches all items
+    } else if (documentType === "person_items_report") {
+      if (!selectedPersonName.trim()) {
+        toast.error("Please select or enter a person name");
+        return;
+      }
     } else {
       if (!recordId) {
         toast.error("Please select a record ID");
@@ -367,6 +413,8 @@ export function PrintEditor() {
         await fetchDailyInOutData(selectedStartDate, selectedEndDate, supabase);
       } else if (documentType === "item_group_summary") {
         await fetchItemGroupSummaryData(supabase);
+      } else if (documentType === "person_items_report") {
+        await fetchPersonItemsReportData(selectedPersonName.trim(), supabase);
       }
 
       setDataLoaded(true);
@@ -1150,6 +1198,147 @@ export function PrintEditor() {
     setItemGroupSummaryData({ summary });
   };
 
+  const fetchPersonItemsReportData = async (personName: string, supabase: SupabaseClient) => {
+    // Fetch all temp issues for this person
+    const { data: headers, error: headersError } = await supabase
+      .from("temp_issues_headers")
+      .select("temp_issue_id, issue_time, issued_to, status")
+      .ilike("issued_to", `%${personName}%`)
+      .order("issue_time", { ascending: false });
+
+    if (headersError) throw headersError;
+    if (!headers || headers.length === 0) {
+      throw new Error("No temporary issues found for this person");
+    }
+
+    const tempIssueIds = headers.map((h: { temp_issue_id: number }) => h.temp_issue_id);
+
+    // Fetch all lines for these issues
+    const { data: linesData, error: linesError } = await supabase
+      .from("temp_issues_lines")
+      .select("temp_issue_line_id, temp_issue_id, part_number, project_code, quantity, returned_quantity")
+      .in("temp_issue_id", tempIssueIds)
+      .order("part_number", { ascending: true });
+
+    if (linesError) throw linesError;
+
+    const typedLines = (linesData || []) as Array<{
+      temp_issue_line_id: number;
+      temp_issue_id: number;
+      part_number: string;
+      project_code: number;
+      quantity: number;
+      returned_quantity: number;
+    }>;
+
+    // Fetch serials
+    const lineIds = typedLines.map((l) => l.temp_issue_line_id);
+    const serialsByLine: Record<number, string[]> = {};
+    if (lineIds.length > 0) {
+      const { data: serialsData } = await supabase
+        .from("temp_issue_serials")
+        .select("temp_issue_line_id, serial_number")
+        .in("temp_issue_line_id", lineIds);
+
+      (serialsData || []).forEach((s: { temp_issue_line_id: number; serial_number: string }) => {
+        if (!serialsByLine[s.temp_issue_line_id]) serialsByLine[s.temp_issue_line_id] = [];
+        serialsByLine[s.temp_issue_line_id].push(s.serial_number);
+      });
+    }
+
+    // Fetch item details and project names
+    const partNumbers = [...new Set(typedLines.map((l) => l.part_number))];
+    const projectCodes = [...new Set(typedLines.map((l) => l.project_code))];
+
+    const itemDetails: Record<string, { description: string | null; uom: string | null }> = {};
+    if (partNumbers.length > 0) {
+      const { data: itemsData } = await supabase
+        .from("items")
+        .select("part_number, description, uom")
+        .in("part_number", partNumbers);
+
+      (itemsData || []).forEach((item: { part_number: string; description: string | null; uom: string | null }) => {
+        if (!itemDetails[item.part_number]) {
+          itemDetails[item.part_number] = { description: item.description, uom: item.uom };
+        }
+      });
+    }
+
+    const projectNames: Record<number, string> = {};
+    if (projectCodes.length > 0) {
+      const { data: projData } = await supabase
+        .from("projects")
+        .select("project_code, project_name")
+        .in("project_code", projectCodes);
+
+      (projData || []).forEach((p: { project_code: number; project_name: string | null }) => {
+        if (p.project_name) projectNames[p.project_code] = p.project_name;
+      });
+    }
+
+    // Build header lookup
+    const headerMap = new Map(
+      headers.map((h: { temp_issue_id: number; issue_time: string; status: string | null }) => [h.temp_issue_id, h])
+    );
+
+    // Aggregate items by part_number + project_code
+    const itemMap = new Map<string, PersonItemsReportData["items"][0]>();
+
+    for (const line of typedLines) {
+      const key = `${line.part_number}__${line.project_code}`;
+      const existing = itemMap.get(key);
+      const header = headerMap.get(line.temp_issue_id);
+      const lineSerials = serialsByLine[line.temp_issue_line_id] || [];
+
+      const issueEntry = {
+        temp_issue_id: line.temp_issue_id,
+        issue_time: header?.issue_time || "",
+        quantity: line.quantity,
+        returned_quantity: line.returned_quantity ?? 0,
+        status: header?.status || null,
+      };
+
+      if (existing) {
+        existing.total_issued += line.quantity;
+        existing.total_returned += line.returned_quantity ?? 0;
+        existing.pending = existing.total_issued - existing.total_returned;
+        existing.serials.push(...lineSerials);
+        existing.issues.push(issueEntry);
+      } else {
+        itemMap.set(key, {
+          part_number: line.part_number,
+          description: itemDetails[line.part_number]?.description || null,
+          uom: itemDetails[line.part_number]?.uom || null,
+          project_name: projectNames[line.project_code] || String(line.project_code),
+          total_issued: line.quantity,
+          total_returned: line.returned_quantity ?? 0,
+          pending: line.quantity - (line.returned_quantity ?? 0),
+          serials: [...lineSerials],
+          issues: [issueEntry],
+        });
+      }
+    }
+
+    const items = Array.from(itemMap.values()).sort((a, b) =>
+      a.part_number.localeCompare(b.part_number)
+    );
+
+    const totalIssued = items.reduce((s, i) => s + i.total_issued, 0);
+    const totalReturned = items.reduce((s, i) => s + i.total_returned, 0);
+
+    setPersonItemsReportData({
+      personName: headers[0]?.issued_to || personName,
+      items,
+      summary: {
+        total_issues: headers.length,
+        total_items: items.length,
+        total_issued: totalIssued,
+        total_returned: totalReturned,
+        total_pending: totalIssued - totalReturned,
+      },
+    });
+  };
+
   const fetchVendorData = async (vendorId: number, supabase: SupabaseClient) => {
     const { data: vendorData, error: vendorError } = await supabase
       .from("vendors")
@@ -1235,6 +1424,8 @@ export function PrintEditor() {
         printDailyInOutWithCustomData(dailyInOutData, dailyInOutPrintMode);
       } else if (documentType === "item_group_summary" && itemGroupSummaryData) {
         printItemGroupSummaryWithCustomData(itemGroupSummaryData);
+      } else if (documentType === "person_items_report" && personItemsReportData) {
+        printPersonItemsReportWithCustomData(personItemsReportData);
       } else {
         toast.error("No data loaded. Please fetch a record first.");
       }
@@ -1289,6 +1480,13 @@ export function PrintEditor() {
 
   const printItemGroupSummaryWithCustomData = (data: ItemGroupSummaryData) => {
     const printHTML = generateItemGroupSummaryHTML(data);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
+  };
+
+  const printPersonItemsReportWithCustomData = (data: PersonItemsReportData) => {
+    const printHTML = generatePersonItemsReportHTML(data);
     openPrintWindow(printHTML, (error) => {
       toast.error(error);
     });
@@ -1349,6 +1547,12 @@ export function PrintEditor() {
                   <div className="flex items-center gap-2">
                     <Layers className="h-4 w-4" />
                     Item Group Summary
+                  </div>
+                </SelectItem>
+                <SelectItem value="person_items_report">
+                  <div className="flex items-center gap-2">
+                    <User className="h-4 w-4" />
+                    Person Items Report
                   </div>
                 </SelectItem>
               </SelectContent>
@@ -1474,6 +1678,45 @@ export function PrintEditor() {
                 )}
               </Button>
             </div>
+          ) : documentType === "person_items_report" ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <Label>Person (Issued To)</Label>
+                  <div className="flex gap-2">
+                    <div className="flex-1">
+                      <Select value={selectedPersonName} onValueChange={setSelectedPersonName}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a person..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {personOptions.map((name) => (
+                            <SelectItem key={name} value={name}>
+                              {name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-end">
+                  <Button onClick={fetchRecord} disabled={loading || !selectedPersonName.trim()} className="w-full">
+                    {loading ? (
+                      <>
+                        <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                        Loading...
+                      </>
+                    ) : (
+                      <>
+                        <Search className="h-4 w-4 mr-2" />
+                        Fetch Report
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            </div>
           ) : (
             <div className="flex gap-2">
               <div className="flex-1">
@@ -1564,6 +1807,9 @@ export function PrintEditor() {
               )}
               {documentType === "item_group_summary" && itemGroupSummaryData && (
                 <ItemGroupSummaryEditor data={itemGroupSummaryData} onChange={setItemGroupSummaryData} />
+              )}
+              {documentType === "person_items_report" && personItemsReportData && (
+                <PersonItemsReportEditor data={personItemsReportData} />
               )}
             </TabsContent>
 
@@ -4200,6 +4446,331 @@ function generateItemGroupSummaryHTML(data: ItemGroupSummaryData): string {
           <div class="summary-row">
             <span class="summary-label">Total Quantity:</span>
             <span>${data.summary.reduce((sum, item) => sum + item.total_quantity, 0)}</span>
+          </div>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+function PersonItemsReportEditor({ data }: { data: PersonItemsReportData }) {
+  const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
+
+  const toggleExpand = (partNumber: string) => {
+    setExpandedItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(partNumber)) {
+        next.delete(partNumber);
+      } else {
+        next.add(partNumber);
+      }
+      return next;
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <Label className="text-lg font-semibold">
+          Items Issued to: {data.personName}
+        </Label>
+      </div>
+
+      {/* Summary cards */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Total Issues</div>
+          <div className="text-xl font-bold">{data.summary.total_issues}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Unique Items</div>
+          <div className="text-xl font-bold">{data.summary.total_items}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Total Issued</div>
+          <div className="text-xl font-bold">{data.summary.total_issued}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Total Returned</div>
+          <div className="text-xl font-bold text-green-600">{data.summary.total_returned}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Total Pending</div>
+          <div className={`text-xl font-bold ${data.summary.total_pending > 0 ? "text-orange-600" : "text-green-600"}`}>
+            {data.summary.total_pending}
+          </div>
+        </div>
+      </div>
+
+      {/* Items table */}
+      <div className="rounded-md border">
+        <div className="max-h-[600px] overflow-y-auto">
+          <Table>
+            <TableHeader className="sticky top-0 bg-background z-10">
+              <TableRow>
+                <TableHead className="w-[50px]">S/N</TableHead>
+                <TableHead>Part Number</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>UOM</TableHead>
+                <TableHead>Project</TableHead>
+                <TableHead className="text-right">Issued</TableHead>
+                <TableHead className="text-right">Returned</TableHead>
+                <TableHead className="text-right">Pending</TableHead>
+                <TableHead>Serials</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.items.length > 0 ? (
+                data.items.map((item, idx) => (
+                  <Fragment key={`${item.part_number}-${idx}`}>
+                    <TableRow
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => toggleExpand(item.part_number)}
+                    >
+                      <TableCell className="text-center">{idx + 1}</TableCell>
+                      <TableCell className="font-medium">{item.part_number}</TableCell>
+                      <TableCell>{item.description || "—"}</TableCell>
+                      <TableCell>{item.uom || "—"}</TableCell>
+                      <TableCell>{item.project_name || "—"}</TableCell>
+                      <TableCell className="text-right">{item.total_issued}</TableCell>
+                      <TableCell className="text-right">{item.total_returned}</TableCell>
+                      <TableCell className="text-right">
+                        {item.pending > 0 ? (
+                          <span className="text-orange-600 font-medium">{item.pending}</span>
+                        ) : (
+                          <span className="text-green-600">0</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {item.serials.length > 0 ? (
+                          <span className="text-xs text-muted-foreground">
+                            {item.serials.length} serial(s)
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                    </TableRow>
+                    {expandedItems.has(item.part_number) && (
+                      <TableRow>
+                        <TableCell colSpan={9} className="bg-muted/30 p-3">
+                          <div className="space-y-2">
+                            <div className="text-xs font-semibold text-muted-foreground">
+                              Issue History ({item.issues.length} issue{item.issues.length !== 1 ? "s" : ""})
+                            </div>
+                            <div className="rounded border">
+                              <Table>
+                                <TableHeader>
+                                  <TableRow>
+                                    <TableHead className="text-xs">Issue ID</TableHead>
+                                    <TableHead className="text-xs">Date</TableHead>
+                                    <TableHead className="text-xs text-right">Qty</TableHead>
+                                    <TableHead className="text-xs text-right">Returned</TableHead>
+                                    <TableHead className="text-xs">Status</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {item.issues.map((issue) => (
+                                    <TableRow key={issue.temp_issue_id}>
+                                      <TableCell className="text-xs">#{issue.temp_issue_id}</TableCell>
+                                      <TableCell className="text-xs">
+                                        {new Date(issue.issue_time).toLocaleDateString()}
+                                      </TableCell>
+                                      <TableCell className="text-xs text-right">{issue.quantity}</TableCell>
+                                      <TableCell className="text-xs text-right">{issue.returned_quantity}</TableCell>
+                                      <TableCell className="text-xs">
+                                        <span
+                                          className={`inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ${
+                                            issue.status === "RETURNED"
+                                              ? "bg-green-100 text-green-800"
+                                              : "bg-blue-100 text-blue-800"
+                                          }`}
+                                        >
+                                          {issue.status || "ISSUED"}
+                                        </span>
+                                      </TableCell>
+                                    </TableRow>
+                                  ))}
+                                </TableBody>
+                              </Table>
+                            </div>
+                            {item.serials.length > 0 && (
+                              <div>
+                                <div className="text-xs font-semibold text-muted-foreground mb-1">Serial Numbers</div>
+                                <div className="flex flex-wrap gap-1">
+                                  {item.serials.map((sn, si) => (
+                                    <span key={si} className="text-xs bg-muted px-2 py-0.5 rounded">
+                                      {sn}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={9} className="text-center text-muted-foreground py-8">
+                    No items found.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function generatePersonItemsReportHTML(data: PersonItemsReportData): string {
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Person Items Report - ${data.personName}</title>
+        <style>
+          @media print {
+            @page { margin: 1cm; size: A4; }
+            body { margin: 0; padding: 0; }
+            .no-print { display: none; }
+          }
+          * { margin: 0; padding: 0; box-sizing: border-box; }
+          body { font-family: Arial, sans-serif; padding: 20px; color: #000; background: #fff; }
+          .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 25px;
+            border-bottom: 2px solid #000;
+            padding-bottom: 15px;
+          }
+          .company-info { flex: 1; }
+          .company-logo img { max-height: 60px; width: auto; object-fit: contain; }
+          .company-name { font-size: 14px; font-weight: bold; margin-bottom: 8px; }
+          .company-address { font-size: 11px; line-height: 1.3; margin-bottom: 5px; }
+          .company-contact { font-size: 11px; }
+          .report-title { text-align: center; flex: 1; }
+          .report-title h1 { font-size: 20px; font-weight: bold; margin: 0 0 8px 0; }
+          .report-title .person-name { font-size: 16px; font-weight: bold; color: #333; }
+          .print-date { text-align: right; font-size: 10px; color: #666; margin-bottom: 15px; }
+          .summary-bar {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 20px;
+            padding: 12px 15px;
+            background: #f5f5f5;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 12px;
+          }
+          .summary-item strong { font-size: 14px; }
+          .pending-highlight { color: #dc2626; }
+          table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 11px; }
+          thead { background: #333; color: #fff; }
+          th { padding: 8px 6px; text-align: left; font-weight: bold; border: 1px solid #000; }
+          td { padding: 6px; border: 1px solid #000; vertical-align: top; }
+          tbody tr:nth-child(even) { background: #f9f9f9; }
+          .text-right { text-align: right; }
+          .text-center { text-align: center; }
+          .s-no { width: 35px; text-align: center; }
+          .part-no { width: 110px; }
+          .desc { width: 180px; }
+          .uom-col { width: 50px; text-align: center; }
+          .project-col { width: 100px; }
+          .qty-col { width: 55px; text-align: right; }
+          .serial-col { width: 140px; font-size: 10px; line-height: 1.5; }
+          .pending-cell { color: #dc2626; font-weight: bold; }
+          .returned-cell { color: #16a34a; }
+          .issue-detail { margin-top: 5px; padding: 6px; background: #f9f9f9; border: 1px solid #e0e0e0; font-size: 10px; }
+          .issue-detail-title { font-weight: bold; margin-bottom: 4px; }
+          .issue-detail table { font-size: 10px; margin-top: 3px; }
+          .issue-detail th { padding: 4px; font-size: 10px; background: #666; }
+          .issue-detail td { padding: 3px 4px; }
+          .signatures {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 50px;
+            padding-top: 20px;
+          }
+          .signature-box { width: 250px; text-align: center; }
+          .signature-box h4 { margin: 0 0 50px 0; font-size: 12px; font-weight: bold; border-bottom: 1px solid #000; padding-bottom: 5px; }
+          .signature-line { height: 50px; border-bottom: 1px solid #000; margin-bottom: 5px; }
+          .signature-label { font-size: 11px; color: #666; margin-top: 5px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div class="company-info">
+            <div class="company-logo"><img src="/cns_logo.png" alt="CNS Logo" /></div>
+            <div class="company-name">CNS ENGINEERING</div>
+            <div class="company-address">70-A, XX Commercial Area, Phase III,<br>Defence Housing Authority Lahore- Pakistan.</div>
+            <div class="company-contact">Tel: +92 42 32560257 Fax: +92 42 32560258<br>E-mail: Info@cnse.com.pk</div>
+          </div>
+          <div class="report-title">
+            <h1>Item-wise Issue Report</h1>
+            <div class="person-name">${data.personName}</div>
+          </div>
+        </div>
+
+        <div class="print-date">Printed: ${new Date().toLocaleDateString("en-GB")} ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</div>
+
+        <div class="summary-bar">
+          <div class="summary-item">Total Issues: <strong>${data.summary.total_issues}</strong></div>
+          <div class="summary-item">Unique Items: <strong>${data.summary.total_items}</strong></div>
+          <div class="summary-item">Total Issued: <strong>${data.summary.total_issued}</strong></div>
+          <div class="summary-item">Total Returned: <strong>${data.summary.total_returned}</strong></div>
+          <div class="summary-item">Total Pending: <strong class="${data.summary.total_pending > 0 ? "pending-highlight" : ""}">${data.summary.total_pending}</strong></div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th class="s-no">S/N</th>
+              <th class="part-no">Part Number</th>
+              <th class="desc">Description</th>
+              <th class="uom-col">UoM</th>
+              <th class="project-col">Project</th>
+              <th class="qty-col">Issued</th>
+              <th class="qty-col">Returned</th>
+              <th class="qty-col">Pending</th>
+              <th class="serial-col">Serial Numbers</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${data.items.length > 0
+              ? data.items.map((item, index) => `
+                <tr>
+                  <td class="text-center">${index + 1}</td>
+                  <td>${item.part_number}</td>
+                  <td>${item.description || "—"}</td>
+                  <td class="text-center">${item.uom || "Nos"}</td>
+                  <td>${item.project_name || "—"}</td>
+                  <td class="text-right">${item.total_issued}</td>
+                  <td class="text-right returned-cell">${item.total_returned}</td>
+                  <td class="text-right ${item.pending > 0 ? "pending-cell" : "returned-cell"}">${item.pending}</td>
+                  <td class="serial-col">${item.serials.length > 0 ? item.serials.join("<br>") : "—"}</td>
+                </tr>
+              `).join("")
+              : `<tr><td colspan="9" class="text-center" style="padding: 20px;">No items found.</td></tr>`
+            }
+          </tbody>
+        </table>
+
+        <div class="signatures">
+          <div class="signature-box">
+            <h4>Prepared By</h4>
+            <div class="signature-line"></div>
+            <div class="signature-label">Authorized Signature</div>
+          </div>
+          <div class="signature-box">
+            <h4>Acknowledged By</h4>
+            <div class="signature-line"></div>
+            <div class="signature-label">Signature & Date</div>
           </div>
         </div>
       </body>
