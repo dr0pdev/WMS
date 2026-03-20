@@ -13,7 +13,7 @@ import { Printer, Search, FileText, Package, User, RefreshCw, Layers } from "luc
 import { toast } from "sonner";
 
 type SupabaseClient = ReturnType<typeof createClient>;
-type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor" | "daily_in_out" | "item_group_summary" | "person_items_report";
+type DocumentType = "receipt" | "issue" | "temp_issue" | "item" | "vendor" | "daily_in_out" | "item_group_summary" | "person_items_report" | "pending_returns" | "item_pending_report";
 
 // Type guard helpers for Supabase responses
 function isArray<T>(value: T | T[] | null | undefined): value is T[] {
@@ -272,6 +272,62 @@ type PersonItemsReportData = {
   };
 };
 
+type PendingReturnsData = {
+  persons: Array<{
+    issued_to: string;
+    items: Array<{
+      part_number: string;
+      description: string | null;
+      uom: string | null;
+      project_name: string | null;
+      total_issued: number;
+      total_returned: number;
+      pending: number;
+      temp_issue_id: number;
+      issue_time: string;
+      expected_return_date: string | null;
+      is_overdue: boolean;
+      serials: string[];
+    }>;
+    total_pending: number;
+  }>;
+  summary: {
+    total_persons: number;
+    total_items: number;
+    total_pending_qty: number;
+    total_overdue_items: number;
+  };
+};
+
+type ItemPendingReportData = {
+  items: Array<{
+    part_number: string;
+    description: string | null;
+    uom: string | null;
+    project_name: string | null;
+    total_issued: number;
+    total_returned: number;
+    total_pending: number;
+    holders: Array<{
+      issued_to: string;
+      temp_issue_id: number;
+      issue_time: string;
+      expected_return_date: string | null;
+      quantity: number;
+      returned_quantity: number;
+      pending: number;
+      is_overdue: boolean;
+      serials: string[];
+    }>;
+  }>;
+  summary: {
+    total_unique_items: number;
+    total_pending_qty: number;
+    total_holders: number;
+    total_overdue: number;
+  };
+};
+
 export function PrintEditor() {
   const [documentType, setDocumentType] = useState<DocumentType>("receipt");
   const [recordId, setRecordId] = useState<string>("");
@@ -311,6 +367,12 @@ export function PrintEditor() {
   const [personItemsReportData, setPersonItemsReportData] = useState<PersonItemsReportData | null>(null);
   const [selectedPersonName, setSelectedPersonName] = useState<string>("");
   const [personOptions, setPersonOptions] = useState<string[]>([]);
+
+  // Pending Returns state
+  const [pendingReturnsData, setPendingReturnsData] = useState<PendingReturnsData | null>(null);
+
+  // Item Pending Report state
+  const [itemPendingReportData, setItemPendingReportData] = useState<ItemPendingReportData | null>(null);
 
   // Load options for dropdowns
   useEffect(() => {
@@ -363,6 +425,10 @@ export function PrintEditor() {
           .order("issued_to", { ascending: true });
         const uniqueNames = [...new Set((data || []).map((d: { issued_to: string }) => d.issued_to).filter(Boolean))];
         setPersonOptions(uniqueNames as string[]);
+      } else if (documentType === "pending_returns") {
+        // No options needed - fetches all pending returns
+      } else if (documentType === "item_pending_report") {
+        // No options needed - fetches all pending items
       }
     };
 
@@ -388,6 +454,10 @@ export function PrintEditor() {
         toast.error("Please select or enter a person name");
         return;
       }
+    } else if (documentType === "pending_returns") {
+      // No validation needed
+    } else if (documentType === "item_pending_report") {
+      // No validation needed
     } else {
       if (!recordId) {
         toast.error("Please select a record ID");
@@ -415,6 +485,10 @@ export function PrintEditor() {
         await fetchItemGroupSummaryData(supabase);
       } else if (documentType === "person_items_report") {
         await fetchPersonItemsReportData(selectedPersonName.trim(), supabase);
+      } else if (documentType === "pending_returns") {
+        await fetchPendingReturnsData(supabase);
+      } else if (documentType === "item_pending_report") {
+        await fetchItemPendingReportData(supabase);
       }
 
       setDataLoaded(true);
@@ -1339,6 +1413,322 @@ export function PrintEditor() {
     });
   };
 
+  const fetchPendingReturnsData = async (supabase: SupabaseClient) => {
+    // Fetch all non-returned temp issue headers
+    const { data: headers, error: headersErr } = await supabase
+      .from("temp_issues_headers")
+      .select("temp_issue_id, issue_time, issued_to, expected_return_date, status")
+      .neq("status", "RETURNED")
+      .order("issued_to", { ascending: true });
+
+    if (headersErr) throw headersErr;
+    if (!headers || headers.length === 0) {
+      throw new Error("No pending returns found — all items have been returned");
+    }
+
+    const tempIssueIds = headers.map((h: { temp_issue_id: number }) => h.temp_issue_id);
+
+    // Fetch lines with pending quantities
+    const { data: linesData, error: linesErr } = await supabase
+      .from("temp_issues_lines")
+      .select("temp_issue_line_id, temp_issue_id, part_number, project_code, quantity, returned_quantity")
+      .in("temp_issue_id", tempIssueIds);
+
+    if (linesErr) throw linesErr;
+
+    const typedLines = (linesData || []) as Array<{
+      temp_issue_line_id: number;
+      temp_issue_id: number;
+      part_number: string;
+      project_code: number;
+      quantity: number;
+      returned_quantity: number;
+    }>;
+
+    // Only keep lines with pending returns
+    const pendingLines = typedLines.filter((l) => (l.quantity - (l.returned_quantity ?? 0)) > 0);
+
+    if (pendingLines.length === 0) {
+      throw new Error("No pending returns found — all items have been returned");
+    }
+
+    // Fetch serials
+    const lineIds = pendingLines.map((l) => l.temp_issue_line_id);
+    const serialsByLine: Record<number, string[]> = {};
+    if (lineIds.length > 0) {
+      const { data: serialsData } = await supabase
+        .from("temp_issue_serials")
+        .select("temp_issue_line_id, serial_number")
+        .in("temp_issue_line_id", lineIds);
+
+      (serialsData || []).forEach((s: { temp_issue_line_id: number; serial_number: string }) => {
+        if (!serialsByLine[s.temp_issue_line_id]) serialsByLine[s.temp_issue_line_id] = [];
+        serialsByLine[s.temp_issue_line_id].push(s.serial_number);
+      });
+    }
+
+    // Fetch item details
+    const partNumbers = [...new Set(pendingLines.map((l) => l.part_number))];
+    const itemDetails: Record<string, { description: string | null; uom: string | null }> = {};
+    if (partNumbers.length > 0) {
+      const { data: itemsData } = await supabase
+        .from("items")
+        .select("part_number, description, uom")
+        .in("part_number", partNumbers);
+
+      (itemsData || []).forEach((item: { part_number: string; description: string | null; uom: string | null }) => {
+        if (!itemDetails[item.part_number]) {
+          itemDetails[item.part_number] = { description: item.description, uom: item.uom };
+        }
+      });
+    }
+
+    // Fetch project names
+    const projectCodes = [...new Set(pendingLines.map((l) => l.project_code))];
+    const projectNames: Record<number, string> = {};
+    if (projectCodes.length > 0) {
+      const { data: projData } = await supabase
+        .from("projects")
+        .select("project_code, project_name")
+        .in("project_code", projectCodes);
+
+      (projData || []).forEach((p: { project_code: number; project_name: string | null }) => {
+        if (p.project_name) projectNames[p.project_code] = p.project_name;
+      });
+    }
+
+    // Build header lookup
+    const headerMap = new Map(
+      headers.map((h: { temp_issue_id: number; issue_time: string; issued_to: string | null; expected_return_date: string | null; status: string | null }) => [h.temp_issue_id, h])
+    );
+
+    const now = new Date();
+
+    // Group by person
+    const personMap = new Map<string, PendingReturnsData["persons"][0]>();
+    let totalOverdue = 0;
+
+    for (const line of pendingLines) {
+      const header = headerMap.get(line.temp_issue_id);
+      const personName = header?.issued_to || "Unknown";
+      const pending = line.quantity - (line.returned_quantity ?? 0);
+      const expectedReturn = header?.expected_return_date ? new Date(header.expected_return_date) : null;
+      const isOverdue = !!(expectedReturn && expectedReturn < now);
+
+      if (isOverdue) totalOverdue++;
+
+      const itemEntry = {
+        part_number: line.part_number,
+        description: itemDetails[line.part_number]?.description || null,
+        uom: itemDetails[line.part_number]?.uom || null,
+        project_name: projectNames[line.project_code] || String(line.project_code),
+        total_issued: line.quantity,
+        total_returned: line.returned_quantity ?? 0,
+        pending,
+        temp_issue_id: line.temp_issue_id,
+        issue_time: header?.issue_time || "",
+        expected_return_date: header?.expected_return_date || null,
+        is_overdue: isOverdue,
+        serials: serialsByLine[line.temp_issue_line_id] || [],
+      };
+
+      const existing = personMap.get(personName);
+      if (existing) {
+        existing.items.push(itemEntry);
+        existing.total_pending += pending;
+      } else {
+        personMap.set(personName, {
+          issued_to: personName,
+          items: [itemEntry],
+          total_pending: pending,
+        });
+      }
+    }
+
+    // Sort persons alphabetically, overdue items first within each person
+    const persons = Array.from(personMap.values())
+      .sort((a, b) => a.issued_to.localeCompare(b.issued_to))
+      .map((p) => ({
+        ...p,
+        items: p.items.sort((a, b) => {
+          if (a.is_overdue && !b.is_overdue) return -1;
+          if (!a.is_overdue && b.is_overdue) return 1;
+          return a.part_number.localeCompare(b.part_number);
+        }),
+      }));
+
+    const totalItems = persons.reduce((s, p) => s + p.items.length, 0);
+    const totalPendingQty = persons.reduce((s, p) => s + p.total_pending, 0);
+
+    setPendingReturnsData({
+      persons,
+      summary: {
+        total_persons: persons.length,
+        total_items: totalItems,
+        total_pending_qty: totalPendingQty,
+        total_overdue_items: totalOverdue,
+      },
+    });
+  };
+
+  const fetchItemPendingReportData = async (supabase: SupabaseClient) => {
+    const { data: headers, error: headersErr } = await supabase
+      .from("temp_issues_headers")
+      .select("temp_issue_id, issue_time, issued_to, expected_return_date, status")
+      .neq("status", "RETURNED")
+      .order("issued_to", { ascending: true });
+
+    if (headersErr) throw headersErr;
+    if (!headers || headers.length === 0) {
+      throw new Error("No pending returns found — all items have been returned");
+    }
+
+    const tempIssueIds = headers.map((h: { temp_issue_id: number }) => h.temp_issue_id);
+
+    const { data: linesData, error: linesErr } = await supabase
+      .from("temp_issues_lines")
+      .select("temp_issue_line_id, temp_issue_id, part_number, project_code, quantity, returned_quantity")
+      .in("temp_issue_id", tempIssueIds);
+
+    if (linesErr) throw linesErr;
+
+    const typedLines = (linesData || []) as Array<{
+      temp_issue_line_id: number;
+      temp_issue_id: number;
+      part_number: string;
+      project_code: number;
+      quantity: number;
+      returned_quantity: number;
+    }>;
+
+    const pendingLines = typedLines.filter((l) => (l.quantity - (l.returned_quantity ?? 0)) > 0);
+
+    if (pendingLines.length === 0) {
+      throw new Error("No pending returns found — all items have been returned");
+    }
+
+    // Fetch serials
+    const lineIds = pendingLines.map((l) => l.temp_issue_line_id);
+    const serialsByLine: Record<number, string[]> = {};
+    if (lineIds.length > 0) {
+      const { data: serialsData } = await supabase
+        .from("temp_issue_serials")
+        .select("temp_issue_line_id, serial_number")
+        .in("temp_issue_line_id", lineIds);
+
+      (serialsData || []).forEach((s: { temp_issue_line_id: number; serial_number: string }) => {
+        if (!serialsByLine[s.temp_issue_line_id]) serialsByLine[s.temp_issue_line_id] = [];
+        serialsByLine[s.temp_issue_line_id].push(s.serial_number);
+      });
+    }
+
+    // Fetch item details
+    const partNumbers = [...new Set(pendingLines.map((l) => l.part_number))];
+    const itemDetails: Record<string, { description: string | null; uom: string | null }> = {};
+    if (partNumbers.length > 0) {
+      const { data: itemsData } = await supabase
+        .from("items")
+        .select("part_number, description, uom")
+        .in("part_number", partNumbers);
+
+      (itemsData || []).forEach((item: { part_number: string; description: string | null; uom: string | null }) => {
+        if (!itemDetails[item.part_number]) {
+          itemDetails[item.part_number] = { description: item.description, uom: item.uom };
+        }
+      });
+    }
+
+    // Fetch project names
+    const projectCodes = [...new Set(pendingLines.map((l) => l.project_code))];
+    const projectNames: Record<number, string> = {};
+    if (projectCodes.length > 0) {
+      const { data: projData } = await supabase
+        .from("projects")
+        .select("project_code, project_name")
+        .in("project_code", projectCodes);
+
+      (projData || []).forEach((p: { project_code: number; project_name: string | null }) => {
+        if (p.project_name) projectNames[p.project_code] = p.project_name;
+      });
+    }
+
+    const headerMap = new Map(
+      headers.map((h: { temp_issue_id: number; issue_time: string; issued_to: string | null; expected_return_date: string | null; status: string | null }) => [h.temp_issue_id, h])
+    );
+
+    const now = new Date();
+
+    // Group by part_number + project_code
+    const itemMap = new Map<string, ItemPendingReportData["items"][0]>();
+    let totalOverdue = 0;
+    const allHolders = new Set<string>();
+
+    for (const line of pendingLines) {
+      const header = headerMap.get(line.temp_issue_id);
+      const issuedTo = header?.issued_to || "Unknown";
+      const pending = line.quantity - (line.returned_quantity ?? 0);
+      const expectedReturn = header?.expected_return_date ? new Date(header.expected_return_date) : null;
+      const isOverdue = !!(expectedReturn && expectedReturn < now);
+      if (isOverdue) totalOverdue++;
+      allHolders.add(issuedTo);
+
+      const key = `${line.part_number}__${line.project_code}`;
+      const holderEntry = {
+        issued_to: issuedTo,
+        temp_issue_id: line.temp_issue_id,
+        issue_time: header?.issue_time || "",
+        expected_return_date: header?.expected_return_date || null,
+        quantity: line.quantity,
+        returned_quantity: line.returned_quantity ?? 0,
+        pending,
+        is_overdue: isOverdue,
+        serials: serialsByLine[line.temp_issue_line_id] || [],
+      };
+
+      const existing = itemMap.get(key);
+      if (existing) {
+        existing.total_issued += line.quantity;
+        existing.total_returned += line.returned_quantity ?? 0;
+        existing.total_pending += pending;
+        existing.holders.push(holderEntry);
+      } else {
+        itemMap.set(key, {
+          part_number: line.part_number,
+          description: itemDetails[line.part_number]?.description || null,
+          uom: itemDetails[line.part_number]?.uom || null,
+          project_name: projectNames[line.project_code] || String(line.project_code),
+          total_issued: line.quantity,
+          total_returned: line.returned_quantity ?? 0,
+          total_pending: pending,
+          holders: [holderEntry],
+        });
+      }
+    }
+
+    const items = Array.from(itemMap.values())
+      .sort((a, b) => a.part_number.localeCompare(b.part_number))
+      .map((item) => ({
+        ...item,
+        holders: item.holders.sort((a, b) => {
+          if (a.is_overdue && !b.is_overdue) return -1;
+          if (!a.is_overdue && b.is_overdue) return 1;
+          return a.issued_to.localeCompare(b.issued_to);
+        }),
+      }));
+
+    const totalPendingQty = items.reduce((s, i) => s + i.total_pending, 0);
+
+    setItemPendingReportData({
+      items,
+      summary: {
+        total_unique_items: items.length,
+        total_pending_qty: totalPendingQty,
+        total_holders: allHolders.size,
+        total_overdue: totalOverdue,
+      },
+    });
+  };
+
   const fetchVendorData = async (vendorId: number, supabase: SupabaseClient) => {
     const { data: vendorData, error: vendorError } = await supabase
       .from("vendors")
@@ -1426,6 +1816,10 @@ export function PrintEditor() {
         printItemGroupSummaryWithCustomData(itemGroupSummaryData);
       } else if (documentType === "person_items_report" && personItemsReportData) {
         printPersonItemsReportWithCustomData(personItemsReportData);
+      } else if (documentType === "pending_returns" && pendingReturnsData) {
+        printPendingReturnsWithCustomData(pendingReturnsData);
+      } else if (documentType === "item_pending_report" && itemPendingReportData) {
+        printItemPendingReportWithCustomData(itemPendingReportData);
       } else {
         toast.error("No data loaded. Please fetch a record first.");
       }
@@ -1492,6 +1886,20 @@ export function PrintEditor() {
     });
   };
 
+  const printPendingReturnsWithCustomData = (data: PendingReturnsData) => {
+    const printHTML = generatePendingReturnsHTML(data);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
+  };
+
+  const printItemPendingReportWithCustomData = (data: ItemPendingReportData) => {
+    const printHTML = generateItemPendingReportHTML(data);
+    openPrintWindow(printHTML, (error) => {
+      toast.error(error);
+    });
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -1553,6 +1961,18 @@ export function PrintEditor() {
                   <div className="flex items-center gap-2">
                     <User className="h-4 w-4" />
                     Person Items Report
+                  </div>
+                </SelectItem>
+                <SelectItem value="pending_returns">
+                  <div className="flex items-center gap-2">
+                    <Package className="h-4 w-4" />
+                    Pending Returns (by Person)
+                  </div>
+                </SelectItem>
+                <SelectItem value="item_pending_report">
+                  <div className="flex items-center gap-2">
+                    <Package className="h-4 w-4" />
+                    Pending Returns (by Item)
                   </div>
                 </SelectItem>
               </SelectContent>
@@ -1674,6 +2094,38 @@ export function PrintEditor() {
                   <>
                     <Search className="h-4 w-4 mr-2" />
                     Fetch All Items
+                  </>
+                )}
+              </Button>
+            </div>
+          ) : documentType === "item_pending_report" ? (
+            <div className="flex items-end">
+              <Button onClick={fetchRecord} disabled={loading}>
+                {loading ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  <>
+                    <Search className="h-4 w-4 mr-2" />
+                    Fetch Item-wise Pending
+                  </>
+                )}
+              </Button>
+            </div>
+          ) : documentType === "pending_returns" ? (
+            <div className="flex items-end">
+              <Button onClick={fetchRecord} disabled={loading}>
+                {loading ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  <>
+                    <Search className="h-4 w-4 mr-2" />
+                    Fetch Pending Returns
                   </>
                 )}
               </Button>
@@ -1810,6 +2262,12 @@ export function PrintEditor() {
               )}
               {documentType === "person_items_report" && personItemsReportData && (
                 <PersonItemsReportEditor data={personItemsReportData} />
+              )}
+              {documentType === "pending_returns" && pendingReturnsData && (
+                <PendingReturnsEditor data={pendingReturnsData} />
+              )}
+              {documentType === "item_pending_report" && itemPendingReportData && (
+                <ItemPendingReportEditor data={itemPendingReportData} />
               )}
             </TabsContent>
 
@@ -4769,6 +5227,642 @@ function generatePersonItemsReportHTML(data: PersonItemsReportData): string {
           </div>
           <div class="signature-box">
             <h4>Acknowledged By</h4>
+            <div class="signature-line"></div>
+            <div class="signature-label">Signature & Date</div>
+          </div>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+function PendingReturnsEditor({ data }: { data: PendingReturnsData }) {
+  const [expandedPersons, setExpandedPersons] = useState<Set<string>>(new Set(
+    data.persons.map((p) => p.issued_to)
+  ));
+
+  const togglePerson = (name: string) => {
+    setExpandedPersons((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <Label className="text-lg font-semibold">Pending Returns</Label>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setExpandedPersons(new Set(data.persons.map((p) => p.issued_to)))}
+          >
+            Expand All
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setExpandedPersons(new Set())}
+          >
+            Collapse All
+          </Button>
+        </div>
+      </div>
+
+      {/* Summary cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Persons</div>
+          <div className="text-xl font-bold">{data.summary.total_persons}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Items Pending</div>
+          <div className="text-xl font-bold">{data.summary.total_items}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Total Pending Qty</div>
+          <div className="text-xl font-bold text-orange-600">{data.summary.total_pending_qty}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Overdue Items</div>
+          <div className={`text-xl font-bold ${data.summary.total_overdue_items > 0 ? "text-red-600" : "text-green-600"}`}>
+            {data.summary.total_overdue_items}
+          </div>
+        </div>
+      </div>
+
+      {/* Person sections */}
+      <div className="space-y-3">
+        {data.persons.map((person) => (
+          <div key={person.issued_to} className="rounded-lg border overflow-hidden">
+            <button
+              type="button"
+              className="w-full flex items-center justify-between px-4 py-3 bg-muted/50 hover:bg-muted transition-colors text-left"
+              onClick={() => togglePerson(person.issued_to)}
+            >
+              <div className="flex items-center gap-3">
+                <span className="font-semibold">{person.issued_to}</span>
+                <span className="text-xs text-muted-foreground">
+                  {person.items.length} item{person.items.length !== 1 ? "s" : ""}
+                </span>
+              </div>
+              <span className="text-sm font-medium text-orange-600">
+                {person.total_pending} pending
+              </span>
+            </button>
+
+            {expandedPersons.has(person.issued_to) && (
+              <div className="max-h-[400px] overflow-y-auto">
+                <Table>
+                  <TableHeader className="sticky top-0 bg-background z-10">
+                    <TableRow>
+                      <TableHead className="w-[50px]">S/N</TableHead>
+                      <TableHead>Part Number</TableHead>
+                      <TableHead>Description</TableHead>
+                      <TableHead>Project</TableHead>
+                      <TableHead className="text-right">Issued</TableHead>
+                      <TableHead className="text-right">Returned</TableHead>
+                      <TableHead className="text-right">Pending</TableHead>
+                      <TableHead>Issue Date</TableHead>
+                      <TableHead>Expected Return</TableHead>
+                      <TableHead>Serials</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {person.items.map((item, idx) => (
+                      <TableRow key={`${item.temp_issue_id}-${item.part_number}`} className={item.is_overdue ? "bg-red-50 dark:bg-red-950/20" : ""}>
+                        <TableCell className="text-center text-sm">{idx + 1}</TableCell>
+                        <TableCell className="font-medium text-sm">{item.part_number}</TableCell>
+                        <TableCell className="text-sm">{item.description || "—"}</TableCell>
+                        <TableCell className="text-sm">{item.project_name || "—"}</TableCell>
+                        <TableCell className="text-right text-sm">{item.total_issued}</TableCell>
+                        <TableCell className="text-right text-sm">{item.total_returned}</TableCell>
+                        <TableCell className="text-right text-sm">
+                          <span className="text-orange-600 font-medium">{item.pending}</span>
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {item.issue_time ? new Date(item.issue_time).toLocaleDateString() : "—"}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {item.expected_return_date ? (
+                            <span className={item.is_overdue ? "text-red-600 font-medium" : ""}>
+                              {new Date(item.expected_return_date).toLocaleDateString()}
+                              {item.is_overdue && " (Overdue)"}
+                            </span>
+                          ) : "—"}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {item.serials.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {item.serials.map((sn, si) => (
+                                <span key={si} className="text-xs bg-muted px-1.5 py-0.5 rounded">{sn}</span>
+                              ))}
+                            </div>
+                          ) : "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function generatePendingReturnsHTML(data: PendingReturnsData): string {
+  const personBlocks = data.persons.map((person) => {
+    const rows = person.items.map((item, idx) => `
+      <tr class="${item.is_overdue ? 'overdue-row' : ''}">
+        <td class="text-center">${idx + 1}</td>
+        <td>${item.part_number}</td>
+        <td>${item.description || "—"}</td>
+        <td>${item.project_name || "—"}</td>
+        <td class="text-right">${item.total_issued}</td>
+        <td class="text-right">${item.total_returned}</td>
+        <td class="text-right pending-cell">${item.pending}</td>
+        <td>${item.issue_time ? new Date(item.issue_time).toLocaleDateString("en-GB") : "—"}</td>
+        <td class="${item.is_overdue ? 'overdue-cell' : ''}">${item.expected_return_date ? new Date(item.expected_return_date).toLocaleDateString("en-GB") : "—"}${item.is_overdue ? " (Overdue)" : ""}</td>
+        <td class="serial-col">${item.serials.length > 0 ? item.serials.join(", ") : "—"}</td>
+      </tr>
+    `).join("");
+
+    return `
+      <div class="person-section">
+        <div class="person-header">
+          <span class="person-name">${person.issued_to}</span>
+          <span class="person-pending">${person.total_pending} pending</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th class="s-no">S/N</th>
+              <th class="part-no">Part Number</th>
+              <th class="desc">Description</th>
+              <th class="project-col">Project</th>
+              <th class="qty-col">Issued</th>
+              <th class="qty-col">Returned</th>
+              <th class="qty-col">Pending</th>
+              <th class="date-col">Issue Date</th>
+              <th class="date-col">Expected Return</th>
+              <th class="serial-col">Serials</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Pending Returns Report</title>
+        <style>
+          @media print {
+            @page { margin: 1cm; size: A4 landscape; }
+            body { margin: 0; padding: 0; }
+            .no-print { display: none; }
+            .person-section { page-break-inside: avoid; }
+          }
+          * { margin: 0; padding: 0; box-sizing: border-box; }
+          body { font-family: Arial, sans-serif; padding: 20px; color: #000; background: #fff; }
+          .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 25px;
+            border-bottom: 2px solid #000;
+            padding-bottom: 15px;
+          }
+          .company-info { flex: 1; }
+          .company-logo img { max-height: 60px; width: auto; object-fit: contain; }
+          .company-name { font-size: 14px; font-weight: bold; margin-bottom: 8px; }
+          .company-address { font-size: 11px; line-height: 1.3; margin-bottom: 5px; }
+          .company-contact { font-size: 11px; }
+          .report-title { text-align: center; flex: 1; }
+          .report-title h1 { font-size: 20px; font-weight: bold; margin: 0 0 5px 0; }
+          .report-title .subtitle { font-size: 12px; color: #666; }
+          .print-date { text-align: right; font-size: 10px; color: #666; margin-bottom: 15px; }
+          .summary-bar {
+            display: flex;
+            gap: 25px;
+            margin-bottom: 25px;
+            padding: 12px 15px;
+            background: #f5f5f5;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 12px;
+          }
+          .summary-item strong { font-size: 14px; }
+          .overdue-highlight { color: #dc2626; }
+          .person-section { margin-bottom: 25px; }
+          .person-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 12px;
+            background: #333;
+            color: #fff;
+            font-size: 13px;
+            border-radius: 4px 4px 0 0;
+          }
+          .person-name { font-weight: bold; font-size: 14px; }
+          .person-pending { font-size: 12px; color: #fbbf24; }
+          table { width: 100%; border-collapse: collapse; font-size: 10px; }
+          th { padding: 6px 4px; text-align: left; font-weight: bold; border: 1px solid #000; background: #f0f0f0; font-size: 10px; }
+          td { padding: 5px 4px; border: 1px solid #000; vertical-align: top; }
+          tbody tr:nth-child(even) { background: #f9f9f9; }
+          .text-right { text-align: right; }
+          .text-center { text-align: center; }
+          .s-no { width: 30px; text-align: center; }
+          .part-no { width: 100px; }
+          .desc { width: 150px; }
+          .project-col { width: 80px; }
+          .qty-col { width: 45px; text-align: right; }
+          .date-col { width: 85px; }
+          .serial-col { width: 100px; font-size: 9px; }
+          .pending-cell { color: #dc2626; font-weight: bold; }
+          .overdue-row { background: #fef2f2 !important; }
+          .overdue-cell { color: #dc2626; font-weight: bold; }
+          .signatures {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 50px;
+            padding-top: 20px;
+          }
+          .signature-box { width: 250px; text-align: center; }
+          .signature-box h4 { margin: 0 0 50px 0; font-size: 12px; font-weight: bold; border-bottom: 1px solid #000; padding-bottom: 5px; }
+          .signature-line { height: 50px; border-bottom: 1px solid #000; margin-bottom: 5px; }
+          .signature-label { font-size: 11px; color: #666; margin-top: 5px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div class="company-info">
+            <div class="company-logo"><img src="/cns_logo.png" alt="CNS Logo" /></div>
+            <div class="company-name">CNS ENGINEERING</div>
+            <div class="company-address">70-A, XX Commercial Area, Phase III,<br>Defence Housing Authority Lahore- Pakistan.</div>
+            <div class="company-contact">Tel: +92 42 32560257 Fax: +92 42 32560258<br>E-mail: Info@cnse.com.pk</div>
+          </div>
+          <div class="report-title">
+            <h1>Pending Returns Report</h1>
+            <div class="subtitle">Items not yet returned from temporary issues</div>
+          </div>
+        </div>
+
+        <div class="print-date">Printed: ${new Date().toLocaleDateString("en-GB")} ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</div>
+
+        <div class="summary-bar">
+          <div class="summary-item">Persons: <strong>${data.summary.total_persons}</strong></div>
+          <div class="summary-item">Items Pending: <strong>${data.summary.total_items}</strong></div>
+          <div class="summary-item">Total Pending Qty: <strong>${data.summary.total_pending_qty}</strong></div>
+          <div class="summary-item">Overdue Items: <strong class="${data.summary.total_overdue_items > 0 ? "overdue-highlight" : ""}">${data.summary.total_overdue_items}</strong></div>
+        </div>
+
+        ${personBlocks}
+
+        <div class="signatures">
+          <div class="signature-box">
+            <h4>Prepared By</h4>
+            <div class="signature-line"></div>
+            <div class="signature-label">Authorized Signature</div>
+          </div>
+          <div class="signature-box">
+            <h4>Reviewed By</h4>
+            <div class="signature-line"></div>
+            <div class="signature-label">Signature & Date</div>
+          </div>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+function ItemPendingReportEditor({ data }: { data: ItemPendingReportData }) {
+  const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
+
+  const toggleItem = (key: string) => {
+    setExpandedItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <Label className="text-lg font-semibold">Item-wise Pending Returns</Label>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Unique Items</div>
+          <div className="text-xl font-bold">{data.summary.total_unique_items}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Total Pending Qty</div>
+          <div className="text-xl font-bold text-orange-600">{data.summary.total_pending_qty}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Persons Holding</div>
+          <div className="text-xl font-bold">{data.summary.total_holders}</div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">Overdue Entries</div>
+          <div className={`text-xl font-bold ${data.summary.total_overdue > 0 ? "text-red-600" : "text-green-600"}`}>
+            {data.summary.total_overdue}
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-md border">
+        <div className="max-h-[600px] overflow-y-auto">
+          <Table>
+            <TableHeader className="sticky top-0 bg-background z-10">
+              <TableRow>
+                <TableHead className="w-[50px]">S/N</TableHead>
+                <TableHead>Part Number</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>UOM</TableHead>
+                <TableHead>Project</TableHead>
+                <TableHead className="text-right">Issued</TableHead>
+                <TableHead className="text-right">Returned</TableHead>
+                <TableHead className="text-right">Pending</TableHead>
+                <TableHead>Held By</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.items.map((item, idx) => {
+                const key = `${item.part_number}__${item.project_name}`;
+                return (
+                  <Fragment key={key}>
+                    <TableRow
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => toggleItem(key)}
+                    >
+                      <TableCell className="text-center">{idx + 1}</TableCell>
+                      <TableCell className="font-medium">{item.part_number}</TableCell>
+                      <TableCell>{item.description || "—"}</TableCell>
+                      <TableCell>{item.uom || "—"}</TableCell>
+                      <TableCell>{item.project_name || "—"}</TableCell>
+                      <TableCell className="text-right">{item.total_issued}</TableCell>
+                      <TableCell className="text-right">{item.total_returned}</TableCell>
+                      <TableCell className="text-right">
+                        <span className="text-orange-600 font-medium">{item.total_pending}</span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-xs text-muted-foreground">
+                          {item.holders.length} person{item.holders.length !== 1 ? "s" : ""}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                    {expandedItems.has(key) && (
+                      <TableRow>
+                        <TableCell colSpan={9} className="bg-muted/30 p-3">
+                          <div className="text-xs font-semibold text-muted-foreground mb-2">
+                            Holders ({item.holders.length})
+                          </div>
+                          <div className="rounded border">
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead className="text-xs">Person</TableHead>
+                                  <TableHead className="text-xs">Issue #</TableHead>
+                                  <TableHead className="text-xs">Issue Date</TableHead>
+                                  <TableHead className="text-xs">Expected Return</TableHead>
+                                  <TableHead className="text-xs text-right">Qty</TableHead>
+                                  <TableHead className="text-xs text-right">Returned</TableHead>
+                                  <TableHead className="text-xs text-right">Pending</TableHead>
+                                  <TableHead className="text-xs">Serials</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {item.holders.map((h) => (
+                                  <TableRow key={`${h.temp_issue_id}-${h.issued_to}`} className={h.is_overdue ? "bg-red-50 dark:bg-red-950/20" : ""}>
+                                    <TableCell className="text-xs font-medium">{h.issued_to}</TableCell>
+                                    <TableCell className="text-xs">#{h.temp_issue_id}</TableCell>
+                                    <TableCell className="text-xs">{new Date(h.issue_time).toLocaleDateString()}</TableCell>
+                                    <TableCell className="text-xs">
+                                      {h.expected_return_date ? (
+                                        <span className={h.is_overdue ? "text-red-600 font-medium" : ""}>
+                                          {new Date(h.expected_return_date).toLocaleDateString()}
+                                          {h.is_overdue && " (Overdue)"}
+                                        </span>
+                                      ) : "—"}
+                                    </TableCell>
+                                    <TableCell className="text-xs text-right">{h.quantity}</TableCell>
+                                    <TableCell className="text-xs text-right">{h.returned_quantity}</TableCell>
+                                    <TableCell className="text-xs text-right">
+                                      <span className="text-orange-600 font-medium">{h.pending}</span>
+                                    </TableCell>
+                                    <TableCell className="text-xs">
+                                      {h.serials.length > 0 ? (
+                                        <div className="flex flex-wrap gap-1">
+                                          {h.serials.map((sn, si) => (
+                                            <span key={si} className="bg-muted px-1.5 py-0.5 rounded text-xs">{sn}</span>
+                                          ))}
+                                        </div>
+                                      ) : "—"}
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function generateItemPendingReportHTML(data: ItemPendingReportData): string {
+  const itemBlocks = data.items.map((item, idx) => {
+    const holderRows = item.holders.map((h) => `
+      <tr class="${h.is_overdue ? 'overdue-row' : ''}">
+        <td>${h.issued_to}</td>
+        <td>#${h.temp_issue_id}</td>
+        <td>${new Date(h.issue_time).toLocaleDateString("en-GB")}</td>
+        <td class="${h.is_overdue ? 'overdue-cell' : ''}">${h.expected_return_date ? new Date(h.expected_return_date).toLocaleDateString("en-GB") : "—"}${h.is_overdue ? " (Overdue)" : ""}</td>
+        <td class="text-right">${h.quantity}</td>
+        <td class="text-right">${h.returned_quantity}</td>
+        <td class="text-right pending-cell">${h.pending}</td>
+        <td class="serial-col">${h.serials.length > 0 ? h.serials.join(", ") : "—"}</td>
+      </tr>
+    `).join("");
+
+    return `
+      <tr class="item-row">
+        <td class="text-center">${idx + 1}</td>
+        <td class="font-bold">${item.part_number}</td>
+        <td>${item.description || "—"}</td>
+        <td class="text-center">${item.uom || "Nos"}</td>
+        <td>${item.project_name || "—"}</td>
+        <td class="text-right">${item.total_issued}</td>
+        <td class="text-right">${item.total_returned}</td>
+        <td class="text-right pending-cell">${item.total_pending}</td>
+      </tr>
+      <tr>
+        <td colspan="8" class="holder-section">
+          <table class="holder-table">
+            <thead>
+              <tr>
+                <th>Held By</th>
+                <th>Issue #</th>
+                <th>Issue Date</th>
+                <th>Expected Return</th>
+                <th class="text-right">Qty</th>
+                <th class="text-right">Ret.</th>
+                <th class="text-right">Pend.</th>
+                <th>Serials</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${holderRows}
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Item-wise Pending Returns Report</title>
+        <style>
+          @media print {
+            @page { margin: 1cm; size: A4 landscape; }
+            body { margin: 0; padding: 0; }
+            .no-print { display: none; }
+          }
+          * { margin: 0; padding: 0; box-sizing: border-box; }
+          body { font-family: Arial, sans-serif; padding: 20px; color: #000; background: #fff; }
+          .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 25px;
+            border-bottom: 2px solid #000;
+            padding-bottom: 15px;
+          }
+          .company-info { flex: 1; }
+          .company-logo img { max-height: 60px; width: auto; object-fit: contain; }
+          .company-name { font-size: 14px; font-weight: bold; margin-bottom: 8px; }
+          .company-address { font-size: 11px; line-height: 1.3; margin-bottom: 5px; }
+          .company-contact { font-size: 11px; }
+          .report-title { text-align: center; flex: 1; }
+          .report-title h1 { font-size: 20px; font-weight: bold; margin: 0 0 5px 0; }
+          .report-title .subtitle { font-size: 12px; color: #666; }
+          .print-date { text-align: right; font-size: 10px; color: #666; margin-bottom: 15px; }
+          .summary-bar {
+            display: flex;
+            gap: 25px;
+            margin-bottom: 25px;
+            padding: 12px 15px;
+            background: #f5f5f5;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 12px;
+          }
+          .summary-item strong { font-size: 14px; }
+          .overdue-highlight { color: #dc2626; }
+          table.main-table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 30px; }
+          table.main-table > thead { background: #333; color: #fff; }
+          table.main-table > thead th { padding: 8px 6px; text-align: left; font-weight: bold; border: 1px solid #000; }
+          table.main-table > tbody > tr.item-row > td { padding: 8px 6px; border: 1px solid #000; border-bottom: none; background: #f0f0f0; font-weight: bold; }
+          .holder-section { padding: 0 0 10px 0; border: 1px solid #000; border-top: none; }
+          .holder-table { width: 95%; margin: 8px auto; border-collapse: collapse; font-size: 10px; }
+          .holder-table thead { background: #666; color: #fff; }
+          .holder-table th { padding: 5px 4px; text-align: left; border: 1px solid #999; font-size: 9px; }
+          .holder-table td { padding: 4px; border: 1px solid #ccc; vertical-align: top; }
+          .holder-table tbody tr:nth-child(even) { background: #f9f9f9; }
+          .text-right { text-align: right; }
+          .text-center { text-align: center; }
+          .font-bold { font-weight: bold; }
+          .pending-cell { color: #dc2626; font-weight: bold; }
+          .overdue-row { background: #fef2f2 !important; }
+          .overdue-cell { color: #dc2626; font-weight: bold; }
+          .serial-col { font-size: 9px; }
+          .signatures {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 50px;
+            padding-top: 20px;
+          }
+          .signature-box { width: 250px; text-align: center; }
+          .signature-box h4 { margin: 0 0 50px 0; font-size: 12px; font-weight: bold; border-bottom: 1px solid #000; padding-bottom: 5px; }
+          .signature-line { height: 50px; border-bottom: 1px solid #000; margin-bottom: 5px; }
+          .signature-label { font-size: 11px; color: #666; margin-top: 5px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div class="company-info">
+            <div class="company-logo"><img src="/cns_logo.png" alt="CNS Logo" /></div>
+            <div class="company-name">CNS ENGINEERING</div>
+            <div class="company-address">70-A, XX Commercial Area, Phase III,<br>Defence Housing Authority Lahore- Pakistan.</div>
+            <div class="company-contact">Tel: +92 42 32560257 Fax: +92 42 32560258<br>E-mail: Info@cnse.com.pk</div>
+          </div>
+          <div class="report-title">
+            <h1>Item-wise Pending Returns</h1>
+            <div class="subtitle">Items not yet returned, grouped by part number</div>
+          </div>
+        </div>
+
+        <div class="print-date">Printed: ${new Date().toLocaleDateString("en-GB")} ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</div>
+
+        <div class="summary-bar">
+          <div class="summary-item">Unique Items: <strong>${data.summary.total_unique_items}</strong></div>
+          <div class="summary-item">Total Pending Qty: <strong>${data.summary.total_pending_qty}</strong></div>
+          <div class="summary-item">Persons Holding: <strong>${data.summary.total_holders}</strong></div>
+          <div class="summary-item">Overdue Entries: <strong class="${data.summary.total_overdue > 0 ? "overdue-highlight" : ""}">${data.summary.total_overdue}</strong></div>
+        </div>
+
+        <table class="main-table">
+          <thead>
+            <tr>
+              <th style="width:35px;text-align:center">S/N</th>
+              <th style="width:110px">Part Number</th>
+              <th>Description</th>
+              <th style="width:50px;text-align:center">UoM</th>
+              <th style="width:90px">Project</th>
+              <th style="width:50px;text-align:right">Issued</th>
+              <th style="width:50px;text-align:right">Returned</th>
+              <th style="width:50px;text-align:right">Pending</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemBlocks}
+          </tbody>
+        </table>
+
+        <div class="signatures">
+          <div class="signature-box">
+            <h4>Prepared By</h4>
+            <div class="signature-line"></div>
+            <div class="signature-label">Authorized Signature</div>
+          </div>
+          <div class="signature-box">
+            <h4>Reviewed By</h4>
             <div class="signature-line"></div>
             <div class="signature-label">Signature & Date</div>
           </div>
