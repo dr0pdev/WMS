@@ -11,10 +11,29 @@ import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 import { Search, Plus } from "lucide-react";
 
+type CopyFromReceipt = {
+  poNumber?: string;
+  poType?: string;
+  projectCode?: string;
+  vendorId?: string;
+  igpNumber?: string;
+  soNumber?: string;
+  notes?: string;
+  lines: Array<{
+    part_number: string;
+    description: string;
+    uom: string;
+    quantity: number;
+    item_group_id?: string;
+    item_location?: string;
+  }>;
+};
+
 type AddReceiptModalProps = {
   open: boolean;
   onClose: () => void;
   onReceiptAdded?: () => void;
+  copyFrom?: CopyFromReceipt | null;
 };
 
 type LineDraft = {
@@ -29,7 +48,7 @@ type LineDraft = {
   serialsText?: string; // newline or comma separated
 };
 
-export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptModalProps) {
+export function AddReceiptModal({ open, onClose, onReceiptAdded, copyFrom }: AddReceiptModalProps) {
   const [poNumber, setPoNumber] = useState("");
   const [poType, setPoType] = useState("");
   const [projectCode, setProjectCode] = useState("");
@@ -70,23 +89,49 @@ export function AddReceiptModal({ open, onClose, onReceiptAdded }: AddReceiptMod
       setProjectDropdownOpen(false);
       return;
     }
-    // initialize a single empty line
-    setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]);
+
     setError(null);
     setBusy(false);
-    setPoNumber("");
-    setPoType("");
-    setProjectCode("");
-    setVendorId("");
-    setIgpNumber("");
-    setSoNumber("");
-    setNotes("");
+
+    if (copyFrom) {
+      setPoNumber(copyFrom.poNumber || "");
+      setPoType(copyFrom.poType || "");
+      setProjectCode(copyFrom.projectCode || "");
+      setVendorId(copyFrom.vendorId || "");
+      setIgpNumber(copyFrom.igpNumber || "");
+      setSoNumber(copyFrom.soNumber || "");
+      setNotes(copyFrom.notes || "");
+      setLines(
+        copyFrom.lines.length > 0
+          ? copyFrom.lines.map(l => ({
+              key: crypto.randomUUID(),
+              part_number: l.part_number,
+              description: l.description,
+              uom: l.uom,
+              quantity: String(l.quantity),
+              item_group_id: l.item_group_id || "",
+              item_location: l.item_location || "",
+              hasSerials: false,
+              serialsText: "",
+            }))
+          : [{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]
+      );
+    } else {
+      setPoNumber("");
+      setPoType("");
+      setProjectCode("");
+      setVendorId("");
+      setIgpNumber("");
+      setSoNumber("");
+      setNotes("");
+      setLines([{ key: crypto.randomUUID(), part_number: "", description: "", uom: "", quantity: "", item_group_id: "", item_location: "", hasSerials: false, serialsText: "" }]);
+    }
     
     // Load projects, vendors, and item groups when modal opens
     loadProjects();
     loadVendors();
     loadItemGroups();
-  }, [open]);
+  }, [open, copyFrom]);
 
   // Update lines with default item group after item groups are loaded
   useEffect(() => {

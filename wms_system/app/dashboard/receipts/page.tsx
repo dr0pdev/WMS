@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Plus, ArrowUpDown, Printer, Search, RotateCcw } from "lucide-react";
+import { Plus, ArrowUpDown, Printer, Search, RotateCcw, Copy } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
@@ -44,6 +44,16 @@ export default function ReceiptsPage() {
   const [searchIgp, setSearchIgp] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
   const [searchPoNumber, setSearchPoNumber] = useState("");
+  const [copyFromReceipt, setCopyFromReceipt] = useState<{
+    poNumber?: string;
+    poType?: string;
+    projectCode?: string;
+    vendorId?: string;
+    igpNumber?: string;
+    soNumber?: string;
+    notes?: string;
+    lines: Array<{ part_number: string; description: string; uom: string; quantity: number; item_group_id?: string; item_location?: string }>;
+  } | null>(null);
   
   // Debounce search inputs
   const debouncedSearchIgp = useDebounce(searchIgp, 300);
@@ -52,6 +62,65 @@ export default function ReceiptsPage() {
 
   const handlePrint = useCallback((receiptId: number) => {
     printReceipt(receiptId);
+  }, []);
+
+  const handleCopyReceipt = useCallback(async (receiptId: number) => {
+    try {
+      const supabase = await createClient();
+
+      const { data: header, error: headerError } = await supabase
+        .from("receipt_headers")
+        .select("po_number, po_type, project_code, vendor_id, igp_number, so_number, notes")
+        .eq("receipt_id", receiptId)
+        .single();
+
+      if (headerError) throw headerError;
+
+      const { data: lines, error: linesError } = await supabase
+        .from("receipt_lines")
+        .select(`
+          quantity,
+          items:items (
+            part_number,
+            description,
+            uom,
+            item_group_id,
+            item_location
+          )
+        `)
+        .eq("receipt_id", receiptId);
+
+      if (linesError) throw linesError;
+
+      const copyLines = (lines || []).map((line: { quantity: number; items: { part_number: string; description: string; uom: string; item_group_id: number | null; item_location: string | null } | { part_number: string; description: string; uom: string; item_group_id: number | null; item_location: string | null }[] | null }) => {
+        const item = Array.isArray(line.items) ? line.items[0] : line.items;
+        return {
+          part_number: item?.part_number || "",
+          description: item?.description || "",
+          uom: item?.uom || "",
+          quantity: line.quantity,
+          item_group_id: item?.item_group_id ? String(item.item_group_id) : undefined,
+          item_location: item?.item_location || undefined,
+        };
+      }).filter((line: { part_number: string }) => line.part_number);
+
+      setCopyFromReceipt({
+        poNumber: header.po_number || undefined,
+        poType: header.po_type || undefined,
+        projectCode: header.project_code ? String(header.project_code) : undefined,
+        vendorId: header.vendor_id ? String(header.vendor_id) : undefined,
+        igpNumber: header.igp_number || undefined,
+        soNumber: header.so_number || undefined,
+        notes: header.notes ? `Copied from Receipt #${receiptId}: ${header.notes}` : `Copied from Receipt #${receiptId}`,
+        lines: copyLines,
+      });
+      setAddOpen(true);
+
+      toast.success(`Copying items from Receipt #${receiptId}`);
+    } catch (error) {
+      console.error("Error copying receipt:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to copy receipt");
+    }
   }, []);
 
   const handleReverseReceipt = useCallback(async (receiptId: number) => {
@@ -390,7 +459,17 @@ export default function ReceiptsPage() {
                                     >
                                       <Printer className="h-4 w-4" />
                                     </Button>
-                                    {!r.reversed && (
+                                    {r.reversed ? (
+                                      <Button 
+                                        variant="outline" 
+                                        size="icon" 
+                                        className="h-8 w-8" 
+                                        title="Copy to New Receipt"
+                                        onClick={() => handleCopyReceipt(r.receipt_id)}
+                                      >
+                                        <Copy className="h-4 w-4" />
+                                      </Button>
+                                    ) : (
                                       <>
                                         <Button 
                                           variant="outline" 
@@ -446,12 +525,19 @@ export default function ReceiptsPage() {
       </Card>
 
       <ReceiptViewModal open={viewOpen} onClose={() => setViewOpen(false)} receiptId={viewId} />
-      <AddReceiptModal open={addOpen} onClose={() => setAddOpen(false)} onReceiptAdded={() => {
-        // reload list
-        // trigger effect by flipping sort state quickly
-        setSortAsc((v) => !v);
-        setTimeout(() => setSortAsc((v) => !v), 0);
-      }} />
+      <AddReceiptModal
+        open={addOpen}
+        onClose={() => {
+          setAddOpen(false);
+          setCopyFromReceipt(null);
+        }}
+        onReceiptAdded={() => {
+          setSortAsc((v) => !v);
+          setTimeout(() => setSortAsc((v) => !v), 0);
+          setCopyFromReceipt(null);
+        }}
+        copyFrom={copyFromReceipt}
+      />
       <EditReceiptModal
         open={editOpen}
         onClose={() => {
