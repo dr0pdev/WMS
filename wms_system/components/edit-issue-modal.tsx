@@ -395,6 +395,18 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                     setError(null);
                     const supabase = await createClient();
                     
+                    // Re-check if issue has been reversed since modal was opened
+                    const { data: currentIssue, error: checkError } = await supabase
+                      .from("issues_headers")
+                      .select("is_reversed")
+                      .eq("issue_id", issueId)
+                      .single();
+                    
+                    if (checkError) throw checkError;
+                    if (currentIssue.is_reversed) {
+                      throw new Error("This issue has been reversed and can no longer be edited.");
+                    }
+                    
                     // Prepare header update
                     const headerUpdate: Record<string, unknown> = {
                       issue_date: values.issue_date || new Date().toISOString().split('T')[0],
@@ -522,7 +534,11 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                             
                             if (newItemError) throw newItemError;
                             
-                            const newNewQty = Math.max(0, (newItem.quantity ?? 0) - quantity);
+                            const newItemQty = newItem.quantity ?? 0;
+                            if (newItemQty < quantity) {
+                              throw new Error(`Insufficient stock to issue: current stock is ${newItemQty}, trying to issue ${quantity}.`);
+                            }
+                            const newNewQty = newItemQty - quantity;
                             const { error: newQtyError } = await supabase
                               .from("items")
                               .update({ quantity: newNewQty })
@@ -540,7 +556,11 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                             
                             if (itemError) throw itemError;
                             
-                            const newQty = Math.max(0, (item.quantity ?? 0) + qtyDiff);
+                            const currentQty = item.quantity ?? 0;
+                            if (currentQty + qtyDiff < 0) {
+                              throw new Error(`Insufficient stock to increase issue quantity: current stock is ${currentQty}, additional issue needed: ${Math.abs(qtyDiff)}.`);
+                            }
+                            const newQty = currentQty + qtyDiff;
                             const { error: qtyError } = await supabase
                               .from("items")
                               .update({ quantity: newQty })
@@ -579,7 +599,11 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                         
                         if (itemError) throw itemError;
                         
-                        const newQty = Math.max(0, (item.quantity ?? 0) - quantity);
+                        const currentQty = item.quantity ?? 0;
+                        if (currentQty < quantity) {
+                          throw new Error(`Insufficient stock to add issue line: current stock is ${currentQty}, trying to issue ${quantity}.`);
+                        }
+                        const newQty = currentQty - quantity;
                         const { error: qtyError } = await supabase
                           .from("items")
                           .update({ quantity: newQty })

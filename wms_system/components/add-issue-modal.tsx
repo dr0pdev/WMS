@@ -669,12 +669,20 @@ export function AddIssueModal({ open, onClose, onIssueAdded, copyFrom }: AddIssu
                     .select("issue_line_id, item_id");
                   if (linesErr) throw linesErr;
 
-                  // Decrement stock for each line using item_id
+                  // Decrement stock for each line (re-read current values to avoid stale data)
                   for (const { item_id, quantity } of lineRows) {
-                    // Get the part_number for this item_id to look up current stock
-                    const partNumber = Object.keys(partToItemId).find(key => partToItemId[key] === item_id);
-                    const currentQty = partNumber ? (stockByPart[partNumber]?.quantity ?? 0) : 0;
-                    const newQty = Math.max(0, currentQty - quantity);
+                    const { data: freshItem, error: readErr } = await supabase
+                      .from("items")
+                      .select("quantity, part_number")
+                      .eq("id", item_id)
+                      .single();
+                    if (readErr) throw readErr;
+
+                    const currentQty = freshItem.quantity ?? 0;
+                    if (currentQty < quantity) {
+                      throw new Error(`Insufficient stock for ${freshItem.part_number}. Available: ${currentQty}, Requested: ${quantity}. Stock may have changed.`);
+                    }
+                    const newQty = currentQty - quantity;
                     const { error: updErr } = await supabase
                       .from("items")
                       .update({ quantity: newQty })

@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus, Copy } from "lucide-react";
+import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus, Copy, ShieldCheck } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { AddIssueModal } from "@/components/add-issue-modal";
 import { AddTemporaryIssueModal } from "@/components/add-temporary-issue-modal";
@@ -13,6 +13,7 @@ import { EditTemporaryIssueModal } from "@/components/edit-temporary-issue-modal
 import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
 import { printIssue } from "@/components/issue-print-modal";
 import { printTempIssue, printTempIssuesByPerson } from "@/components/temp-issue-print-modal";
+import { ValidateReversalModal } from "@/components/validate-reversal-modal";
 import { Pencil } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -48,6 +49,8 @@ export default function IssuesPage() {
   const [searchOgp, setSearchOgp] = useState("");
   const [searchDc, setSearchDc] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
+  const [validateOpen, setValidateOpen] = useState(false);
+  const [validateIssueId, setValidateIssueId] = useState<number | null>(null);
   const [copyFromIssue, setCopyFromIssue] = useState<{
     projectCode: string;
     ogpNumber?: string;
@@ -307,80 +310,20 @@ export default function IssuesPage() {
   }, []);
 
   const handleReverseIssue = async (issueId: number) => {
-    if (!confirm("Are you sure you want to reverse this issue? This will increment item quantities and return serials to available pool. This cannot be undone.")) {
+    if (!confirm("Are you sure you want to reverse this issue? This will increment item quantities. This cannot be undone.")) {
       return;
     }
 
     try {
       const supabase = await createClient();
-      
-      // Check if already reversed
-      const { data: issue, error: issueError } = await supabase
-        .from("issues_headers")
-        .select("is_reversed")
-        .eq("issue_id", issueId)
-        .single();
-      
-      if (issueError) throw issueError;
-      if (issue.is_reversed) {
-        toast.error("This issue has already been reversed");
-        return;
-      }
 
-      // Get all issue lines
-      const { data: lines, error: linesError } = await supabase
-        .from("issues_lines")
-        .select("issue_line_id, item_id, quantity")
-        .eq("issue_id", issueId);
-      
-      if (linesError) throw linesError;
-      if (!lines || lines.length === 0) {
-        toast.error("No items found in this issue");
-        return;
-      }
+      const { error: rpcError } = await supabase.rpc('reverse_issue', {
+        p_issue_id: issueId,
+      });
 
-      // Increment quantities for each line (opposite of issuing)
-      for (const line of lines) {
-        const { data: item, error: itemError } = await supabase
-          .from("items")
-          .select("quantity")
-          .eq("id", line.item_id)
-          .single();
-        
-        if (itemError) throw itemError;
-        
-        const newQty = (item.quantity ?? 0) + (line.quantity ?? 0);
-        
-        const { error: updateError } = await supabase
-          .from("items")
-          .update({ quantity: newQty })
-          .eq("id", line.item_id);
-        
-        if (updateError) throw updateError;
-      }
-
-      // Remove serial associations (return serials to available pool)
-      const lineIds = lines.map(l => l.issue_line_id);
-      if (lineIds.length > 0) {
-        const { error: serialsError } = await supabase
-          .from("issue_serials")
-          .delete()
-          .in("issue_line_id", lineIds);
-        
-        if (serialsError) throw serialsError;
-      }
-
-      // Mark issue as reversed
-      const { error: reverseError } = await supabase
-        .from("issues_headers")
-        .update({ is_reversed: true })
-        .eq("issue_id", issueId);
-      
-      if (reverseError) throw reverseError;
+      if (rpcError) throw rpcError;
 
       toast.success("Issue reversed successfully");
-      
-      // Refresh the list
       setRefreshKey(prev => prev + 1);
     } catch (error) {
       console.error("Error reversing issue:", error);
@@ -433,122 +376,14 @@ export default function IssuesPage() {
   const handleReturnTempIssue = async (tempIssueId: number) => {
     try {
       const supabase = await createClient();
-      
-      // Check if already returned
-      const { data: tempIssue, error: tempIssueError } = await supabase
-        .from("temp_issues_headers")
-        .select("status")
-        .eq("temp_issue_id", tempIssueId)
-        .single();
-      
-      if (tempIssueError) throw tempIssueError;
-      if (tempIssue.status === "RETURNED") {
-        toast.error("This temporary issue has already been returned");
-        return;
-      }
 
-      // Get all temporary issue lines
-      const { data: lines, error: linesError } = await supabase
-        .from("temp_issues_lines")
-        .select("temp_issue_line_id, part_number, project_code, quantity, returned_quantity")
-        .eq("temp_issue_id", tempIssueId);
-      
-      if (linesError) throw linesError;
-      if (!lines || lines.length === 0) {
-        toast.error("No items found in this temporary issue");
-        return;
-      }
+      const { error: rpcError } = await supabase.rpc('return_temp_issue', {
+        p_temp_issue_id: tempIssueId,
+      });
 
-      // Increment quantities for each line
-      for (const line of lines) {
-        // Calculate how much needs to be returned (quantity - already returned)
-        const alreadyReturned = line.returned_quantity ?? 0;
-        const toReturn = (line.quantity ?? 0) - alreadyReturned;
-        
-        if (toReturn <= 0) continue; // Already fully returned
-        
-        // Find the item by part_number and project_code
-        const { data: item, error: itemError } = await supabase
-          .from("items")
-          .select("id, quantity, description, uom, item_group_id, item_location")
-          .eq("part_number", line.part_number)
-          .eq("project_code", line.project_code)
-          .maybeSingle();
-        
-        if (itemError) throw itemError;
-        
-        if (!item) {
-          // Item doesn't exist - this shouldn't happen, but if it does, we need to create it
-          // First, try to get item details from another project or get default values
-          const { data: similarItem } = await supabase
-            .from("items")
-            .select("description, uom, item_group_id, item_location")
-            .eq("part_number", line.part_number)
-            .limit(1)
-            .maybeSingle();
-          
-          // Create the item with the returned quantity
-          const { error: createError } = await supabase
-            .from("items")
-            .insert({
-              part_number: line.part_number,
-              description: similarItem?.description || line.part_number,
-              uom: similarItem?.uom || "Nos",
-              quantity: toReturn,
-              project_code: line.project_code,
-              item_group_id: similarItem?.item_group_id || null,
-              item_location: similarItem?.item_location || null,
-            });
-          
-          if (createError) {
-            console.error(`Failed to create item for part_number: ${line.part_number}, project_code: ${line.project_code}`, createError);
-            throw new Error(`Failed to restore item ${line.part_number}: ${createError.message}`);
-          }
-          
-          // Update returned_quantity to match quantity (fully returned)
-          const { error: lineUpdateError } = await supabase
-            .from("temp_issues_lines")
-            .update({ returned_quantity: line.quantity })
-            .eq("temp_issue_line_id", line.temp_issue_line_id);
-          
-          if (lineUpdateError) throw lineUpdateError;
-          continue;
-        }
-        
-        // Increment the quantity
-        const newQty = (item.quantity ?? 0) + toReturn;
-        
-        const { error: updateError } = await supabase
-          .from("items")
-          .update({ quantity: newQty })
-          .eq("id", item.id);
-        
-        if (updateError) throw updateError;
-        
-        // Update returned_quantity to match quantity (fully returned)
-        const { error: lineUpdateError } = await supabase
-          .from("temp_issues_lines")
-          .update({ returned_quantity: line.quantity })
-          .eq("temp_issue_line_id", line.temp_issue_line_id);
-        
-        if (lineUpdateError) throw lineUpdateError;
-      }
-
-      // Mark temporary issue as returned and set actual return date
-      const returnDate = new Date().toISOString();
-      const { error: returnError } = await supabase
-        .from("temp_issues_headers")
-        .update({ 
-          status: "RETURNED",
-          actual_return_date: returnDate
-        })
-        .eq("temp_issue_id", tempIssueId);
-      
-      if (returnError) throw returnError;
+      if (rpcError) throw rpcError;
 
       toast.success("Temporary issue marked as returned successfully");
-      
-      // Refresh the list
       setRefreshKey(prev => prev + 1);
     } catch (error) {
       console.error("Error returning temporary issue:", error);
@@ -748,18 +583,33 @@ export default function IssuesPage() {
                                   <Printer className="h-4 w-4" />
                                 </Button>
                                 {r.is_reversed ? (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleCopyIssue(r.issue_id);
-                                    }}
-                                    className="h-8 w-8 p-0"
-                                    title="Copy to New Issue"
-                                  >
-                                    <Copy className="h-4 w-4" />
-                                  </Button>
+                                  <>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setValidateIssueId(r.issue_id);
+                                        setValidateOpen(true);
+                                      }}
+                                      className="h-8 w-8 p-0"
+                                      title="Validate Reversal"
+                                    >
+                                      <ShieldCheck className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyIssue(r.issue_id);
+                                      }}
+                                      className="h-8 w-8 p-0"
+                                      title="Copy to New Issue"
+                                    >
+                                      <Copy className="h-4 w-4" />
+                                    </Button>
+                                  </>
                                 ) : (
                                   <>
                                     <Button
@@ -1077,6 +927,15 @@ export default function IssuesPage() {
           setSelectedTempIssueId(null);
         }} 
         tempIssueId={selectedTempIssueId} 
+      />
+      <ValidateReversalModal
+        open={validateOpen}
+        onClose={() => {
+          setValidateOpen(false);
+          setValidateIssueId(null);
+        }}
+        documentType="issue"
+        documentId={validateIssueId}
       />
     </div>
   );

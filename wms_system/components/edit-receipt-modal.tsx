@@ -181,6 +181,18 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                     setError(null);
                     const supabase = await createClient();
                     
+                    // Re-check if receipt has been reversed since modal was opened
+                    const { data: currentReceipt, error: checkError } = await supabase
+                      .from("receipt_headers")
+                      .select("reversed")
+                      .eq("receipt_id", receiptId)
+                      .single();
+                    
+                    if (checkError) throw checkError;
+                    if (currentReceipt.reversed) {
+                      throw new Error("This receipt has been reversed and can no longer be edited.");
+                    }
+                    
                     // Prepare header update
                     const headerUpdate: Record<string, unknown> = {
                       po_number: values.po_number || null,
@@ -240,7 +252,12 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                           
                           if (itemError) throw itemError;
                           
-                          const newQty = Math.max(0, (item.quantity ?? 0) - (line.quantity ?? 0));
+                          const currentQty = item.quantity ?? 0;
+                          const lineQty = line.quantity ?? 0;
+                          if (currentQty < lineQty) {
+                            throw new Error(`Cannot remove receipt line for ${line.part_number || 'item'}: insufficient stock (have ${currentQty}, need to return ${lineQty}). Items may have been issued.`);
+                          }
+                          const newQty = currentQty - lineQty;
                           const { error: qtyError } = await supabase
                             .from("items")
                             .update({ quantity: newQty })
@@ -292,7 +309,12 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                               
                               if (oldItemError) throw oldItemError;
                               
-                              const oldNewQty = Math.max(0, (oldItem.quantity ?? 0) - (originalLine.quantity ?? 0));
+                              const oldCurrentQty = oldItem.quantity ?? 0;
+                              const oldLineQty = originalLine.quantity ?? 0;
+                              if (oldCurrentQty < oldLineQty) {
+                                throw new Error(`Cannot change item on receipt line: insufficient stock for ${originalLine.part_number || 'original item'} (have ${oldCurrentQty}, need ${oldLineQty}).`);
+                              }
+                              const oldNewQty = oldCurrentQty - oldLineQty;
                               const { error: oldQtyError } = await supabase
                                 .from("items")
                                 .update({ quantity: oldNewQty })
@@ -328,7 +350,11 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                             
                             if (itemError) throw itemError;
                             
-                            const newQty = Math.max(0, (item.quantity ?? 0) + qtyDiff);
+                            const currentQty = item.quantity ?? 0;
+                            if (currentQty + qtyDiff < 0) {
+                              throw new Error(`Cannot reduce receipt quantity for ${originalLine.part_number || 'item'}: insufficient stock (have ${currentQty}, reducing by ${Math.abs(qtyDiff)}).`);
+                            }
+                            const newQty = currentQty + qtyDiff;
                             const { error: qtyError } = await supabase
                               .from("items")
                               .update({ quantity: newQty })

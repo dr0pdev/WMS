@@ -88,37 +88,54 @@ BEGIN;
     for (const table of tables) {
       sqlDump += `\n-- Table: ${table}\n`;
       
-      // Get all data from table
-      const { data, error } = await supabase
-        .from(table)
-        .select("*")
-        .limit(100000); // Reasonable limit
+      // Paginate through all rows (Supabase limits responses to 1000 rows per request)
+      const PAGE_SIZE = 1000;
+      let offset = 0;
+      let totalRows = 0;
+      let hasMore = true;
+      let tableError = false;
 
-      if (error) {
-        sqlDump += `-- Error reading table ${table}: ${error.message}\n`;
-        continue;
+      while (hasMore) {
+        const { data, error } = await supabase
+          .from(table)
+          .select("*")
+          .range(offset, offset + PAGE_SIZE - 1);
+
+        if (error) {
+          sqlDump += `-- Error reading table ${table}: ${error.message}\n`;
+          tableError = true;
+          break;
+        }
+
+        if (!data || data.length === 0) {
+          break;
+        }
+
+        for (const row of data) {
+          const columns = Object.keys(row);
+          const values = columns.map((col) => {
+            const value = row[col];
+            if (value === null) return "NULL";
+            if (typeof value === "string") {
+              return `'${value.replace(/'/g, "''")}'`;
+            }
+            if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+            if (value instanceof Date) return `'${value.toISOString()}'`;
+            return String(value);
+          });
+
+          sqlDump += `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${values.join(", ")});\n`;
+        }
+
+        totalRows += data.length;
+        offset += PAGE_SIZE;
+        hasMore = data.length === PAGE_SIZE;
       }
 
-      if (!data || data.length === 0) {
+      if (!tableError && totalRows === 0) {
         sqlDump += `-- Table ${table} is empty\n`;
-        continue;
-      }
-
-      // Generate INSERT statements
-      for (const row of data) {
-        const columns = Object.keys(row);
-        const values = columns.map((col) => {
-          const value = row[col];
-          if (value === null) return "NULL";
-          if (typeof value === "string") {
-            return `'${value.replace(/'/g, "''")}'`;
-          }
-          if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-          if (value instanceof Date) return `'${value.toISOString()}'`;
-          return String(value);
-        });
-
-        sqlDump += `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${values.join(", ")});\n`;
+      } else if (!tableError) {
+        sqlDump += `-- ${totalRows} rows exported\n`;
       }
     }
 

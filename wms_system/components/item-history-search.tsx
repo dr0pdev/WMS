@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,16 @@ import { Search, X, Package, ArrowRight, Loader2 } from "lucide-react";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  ReferenceLine,
+} from "recharts";
 
 type ItemHistorySearchProps = {
   open: boolean;
@@ -367,6 +377,9 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
                             <TabsTrigger value="issues">
                               Issues ({issues.length})
                             </TabsTrigger>
+                            <TabsTrigger value="timeline">
+                              Timeline
+                            </TabsTrigger>
                           </TabsList>
 
                           <TabsContent value="all" className="mt-3">
@@ -389,6 +402,14 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
                             <IssueTable
                               issues={issues}
                               onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
+                            />
+                          </TabsContent>
+
+                          <TabsContent value="timeline" className="mt-3">
+                            <QuantityTimeline
+                              receipts={receipts}
+                              issues={issues}
+                              currentQuantity={totalQuantity}
                             />
                           </TabsContent>
                         </Tabs>
@@ -543,6 +564,251 @@ function ReceiptTable({ receipts, onReceiptClick }: { receipts: ReceiptRecord[];
           ))}
         </TableBody>
       </Table>
+    </div>
+  );
+}
+
+type TimelinePoint = {
+  date: string;
+  timestamp: number;
+  balance: number;
+  label: string;
+  type: "receipt" | "issue";
+  change: number;
+};
+
+function QuantityTimeline({
+  receipts,
+  issues,
+  currentQuantity,
+}: {
+  receipts: ReceiptRecord[];
+  issues: IssueRecord[];
+  currentQuantity: number;
+}) {
+  const chartData = useMemo(() => {
+    if (receipts.length === 0 && issues.length === 0) return [];
+
+    const events: Array<{
+      timestamp: number;
+      date: string;
+      type: "receipt" | "issue";
+      quantity: number;
+      label: string;
+    }> = [];
+
+    for (const r of receipts) {
+      const d = r.receipt_date ? new Date(r.receipt_date) : null;
+      if (!d || isNaN(d.getTime())) continue;
+      events.push({
+        timestamp: d.getTime(),
+        date: d.toLocaleDateString(),
+        type: "receipt",
+        quantity: r.quantity,
+        label: r.igp_number || r.po_number || `R-${r.receipt_id}`,
+      });
+    }
+
+    for (const i of issues) {
+      const d = i.issue_date ? new Date(i.issue_date) : null;
+      if (!d || isNaN(d.getTime())) continue;
+      events.push({
+        timestamp: d.getTime(),
+        date: d.toLocaleDateString(),
+        type: "issue",
+        quantity: i.quantity,
+        label: i.ogp_number || i.dc_number || `I-${i.issue_id}`,
+      });
+    }
+
+    events.sort((a, b) => a.timestamp - b.timestamp);
+
+    let totalReceived = 0;
+    let totalIssued = 0;
+    for (const e of events) {
+      if (e.type === "receipt") totalReceived += e.quantity;
+      else totalIssued += e.quantity;
+    }
+    let runningBalance = currentQuantity - totalReceived + totalIssued;
+
+    const points: TimelinePoint[] = [];
+
+    if (events.length > 0) {
+      const firstDate = new Date(events[0].timestamp);
+      firstDate.setDate(firstDate.getDate() - 1);
+      points.push({
+        date: firstDate.toLocaleDateString(),
+        timestamp: firstDate.getTime(),
+        balance: runningBalance,
+        label: "Starting",
+        type: "receipt",
+        change: 0,
+      });
+    }
+
+    for (const e of events) {
+      const change = e.type === "receipt" ? e.quantity : -e.quantity;
+      runningBalance += change;
+      points.push({
+        date: e.date,
+        timestamp: e.timestamp,
+        balance: runningBalance,
+        label: e.label,
+        type: e.type,
+        change,
+      });
+    }
+
+    return points;
+  }, [receipts, issues, currentQuantity]);
+
+  if (chartData.length === 0) {
+    return (
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        No transaction data available for timeline.
+      </div>
+    );
+  }
+
+  const minBalance = Math.min(...chartData.map((d) => d.balance));
+  const maxBalance = Math.max(...chartData.map((d) => d.balance));
+  const yMin = Math.min(0, minBalance);
+  const yMax = Math.max(maxBalance + 1, 1);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <span>
+          {chartData.length - 1} transaction(s) over{" "}
+          {chartData.length >= 2
+            ? `${Math.ceil(
+                (chartData[chartData.length - 1].timestamp -
+                  chartData[0].timestamp) /
+                  86400000
+              )} days`
+            : "—"}
+        </span>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full bg-green-500" />
+            Receipt (IN)
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
+            Issue (OUT)
+          </span>
+        </div>
+      </div>
+      <div className="h-[300px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart
+            data={chartData}
+            margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
+          >
+            <defs>
+              <linearGradient id="balanceGradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="hsl(var(--primary))" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="hsl(var(--primary))" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid
+              strokeDasharray="3 3"
+              stroke="hsl(var(--border))"
+              opacity={0.5}
+            />
+            <XAxis
+              dataKey="date"
+              tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+              tickLine={false}
+              axisLine={{ stroke: "hsl(var(--border))" }}
+              interval="preserveStartEnd"
+              minTickGap={40}
+            />
+            <YAxis
+              domain={[yMin, yMax]}
+              tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+              tickLine={false}
+              axisLine={{ stroke: "hsl(var(--border))" }}
+              allowDecimals={false}
+              width={45}
+            />
+            <Tooltip
+              content={({ active, payload }) => {
+                if (!active || !payload?.length) return null;
+                const d = payload[0].payload as TimelinePoint;
+                return (
+                  <div className="rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-md text-xs space-y-1">
+                    <div className="font-medium">{d.date}</div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-muted-foreground">Balance</span>
+                      <span className="font-mono font-semibold">{d.balance}</span>
+                    </div>
+                    {d.change !== 0 && (
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-muted-foreground">{d.label}</span>
+                        <span
+                          className={`font-mono font-semibold ${
+                            d.change > 0
+                              ? "text-green-600 dark:text-green-400"
+                              : "text-red-600 dark:text-red-400"
+                          }`}
+                        >
+                          {d.change > 0 ? "+" : ""}
+                          {d.change}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              }}
+            />
+            {minBalance < 0 && (
+              <ReferenceLine
+                y={0}
+                stroke="hsl(var(--destructive))"
+                strokeDasharray="4 4"
+                opacity={0.6}
+              />
+            )}
+            <Area
+              type="stepAfter"
+              dataKey="balance"
+              stroke="hsl(var(--primary))"
+              strokeWidth={2}
+              fill="url(#balanceGradient)"
+              dot={(props: Record<string, unknown>) => {
+                const { cx, cy, payload } = props as {
+                  cx: number;
+                  cy: number;
+                  payload: TimelinePoint;
+                };
+                if (payload.change === 0) return <g key={`dot-${payload.timestamp}`} />;
+                const color =
+                  payload.type === "receipt"
+                    ? "rgb(34, 197, 94)"
+                    : "rgb(239, 68, 68)";
+                return (
+                  <circle
+                    key={`dot-${payload.timestamp}-${payload.label}`}
+                    cx={cx}
+                    cy={cy}
+                    r={4}
+                    fill={color}
+                    stroke="hsl(var(--background))"
+                    strokeWidth={2}
+                  />
+                );
+              }}
+              activeDot={{
+                r: 6,
+                stroke: "hsl(var(--primary))",
+                strokeWidth: 2,
+                fill: "hsl(var(--background))",
+              }}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 }

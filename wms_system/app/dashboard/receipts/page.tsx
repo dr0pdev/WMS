@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Plus, ArrowUpDown, Printer, Search, RotateCcw, Copy } from "lucide-react";
+import { Plus, ArrowUpDown, Printer, Search, RotateCcw, Copy, ShieldCheck } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
@@ -12,6 +12,7 @@ import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { AddReceiptModal } from "@/components/add-receipt-modal";
 import { EditReceiptModal } from "@/components/edit-receipt-modal";
 import { printReceipt } from "@/components/receipt-print-modal";
+import { ValidateReversalModal } from "@/components/validate-reversal-modal";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { Pencil } from "lucide-react";
@@ -44,6 +45,8 @@ export default function ReceiptsPage() {
   const [searchIgp, setSearchIgp] = useState("");
   const [searchProjectName, setSearchProjectName] = useState("");
   const [searchPoNumber, setSearchPoNumber] = useState("");
+  const [validateOpen, setValidateOpen] = useState(false);
+  const [validateReceiptId, setValidateReceiptId] = useState<number | null>(null);
   const [copyFromReceipt, setCopyFromReceipt] = useState<{
     poNumber?: string;
     poType?: string;
@@ -130,71 +133,15 @@ export default function ReceiptsPage() {
 
     try {
       const supabase = await createClient();
-      
-      // Check if already reversed
-      const { data: receipt, error: receiptError } = await supabase
-        .from("receipt_headers")
-        .select("reversed")
-        .eq("receipt_id", receiptId)
-        .single();
-      
-      if (receiptError) throw receiptError;
-      if (receipt.reversed) {
-        toast.error("This receipt has already been reversed");
-        return;
-      }
 
-      // Get all receipt lines
-      const { data: lines, error: linesError } = await supabase
-        .from("receipt_lines")
-        .select("item_id, quantity")
-        .eq("receipt_id", receiptId);
-      
-      if (linesError) throw linesError;
-      if (!lines || lines.length === 0) {
-        toast.error("No items found in this receipt");
-        return;
-      }
+      const { error: rpcError } = await supabase.rpc('reverse_receipt', {
+        p_receipt_id: receiptId,
+      });
 
-      // Decrement quantities for each line
-      for (const line of lines) {
-        const { data: item, error: itemError } = await supabase
-          .from("items")
-          .select("quantity")
-          .eq("id", line.item_id)
-          .single();
-        
-        if (itemError) throw itemError;
-        
-        const newQty = Math.max(0, (item.quantity ?? 0) - (line.quantity ?? 0));
-        
-        const { error: updateError } = await supabase
-          .from("items")
-          .update({ quantity: newQty })
-          .eq("id", line.item_id);
-        
-        if (updateError) throw updateError;
-      }
-
-      // Delete item_serials associated with this receipt
-      const { error: serialsError } = await supabase
-        .from("item_serials")
-        .delete()
-        .eq("receipt_id", receiptId);
-      
-      if (serialsError) throw serialsError;
-
-      // Mark receipt as reversed
-      const { error: reverseError } = await supabase
-        .from("receipt_headers")
-        .update({ reversed: true })
-        .eq("receipt_id", receiptId);
-      
-      if (reverseError) throw reverseError;
+      if (rpcError) throw rpcError;
 
       toast.success("Receipt reversed successfully");
-      
-      // Refresh the list
+
       setSortAsc((v) => !v);
       setTimeout(() => setSortAsc((v) => !v), 0);
     } catch (error) {
@@ -460,15 +407,29 @@ export default function ReceiptsPage() {
                                       <Printer className="h-4 w-4" />
                                     </Button>
                                     {r.reversed ? (
-                                      <Button 
-                                        variant="outline" 
-                                        size="icon" 
-                                        className="h-8 w-8" 
-                                        title="Copy to New Receipt"
-                                        onClick={() => handleCopyReceipt(r.receipt_id)}
-                                      >
-                                        <Copy className="h-4 w-4" />
-                                      </Button>
+                                      <>
+                                        <Button 
+                                          variant="outline" 
+                                          size="icon" 
+                                          className="h-8 w-8" 
+                                          title="Validate Reversal"
+                                          onClick={() => {
+                                            setValidateReceiptId(r.receipt_id);
+                                            setValidateOpen(true);
+                                          }}
+                                        >
+                                          <ShieldCheck className="h-4 w-4" />
+                                        </Button>
+                                        <Button 
+                                          variant="outline" 
+                                          size="icon" 
+                                          className="h-8 w-8" 
+                                          title="Copy to New Receipt"
+                                          onClick={() => handleCopyReceipt(r.receipt_id)}
+                                        >
+                                          <Copy className="h-4 w-4" />
+                                        </Button>
+                                      </>
                                     ) : (
                                       <>
                                         <Button 
@@ -550,6 +511,15 @@ export default function ReceiptsPage() {
           setSortAsc((v) => !v);
           setTimeout(() => setSortAsc((v) => !v), 0);
         }}
+      />
+      <ValidateReversalModal
+        open={validateOpen}
+        onClose={() => {
+          setValidateOpen(false);
+          setValidateReceiptId(null);
+        }}
+        documentType="receipt"
+        documentId={validateReceiptId}
       />
     </div>
   );
