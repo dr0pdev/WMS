@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Plus, Printer, Search, RotateCcw, Clock, ArrowLeft, CalendarPlus, Copy, ShieldCheck } from "lucide-react";
@@ -11,7 +12,6 @@ import { IssueDetailModal } from "@/components/issue-detail-modal";
 import { EditIssueModal } from "@/components/edit-issue-modal";
 import { EditTemporaryIssueModal } from "@/components/edit-temporary-issue-modal";
 import { TempIssueDetailModal } from "@/components/temp-issue-detail-modal";
-import { printIssue } from "@/components/issue-print-modal";
 import { printTempIssue, printTempIssuesByPerson } from "@/components/temp-issue-print-modal";
 import { ValidateReversalModal } from "@/components/validate-reversal-modal";
 import { Pencil } from "lucide-react";
@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 
 export default function IssuesPage() {
+  const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
   const [tempIssueOpen, setTempIssueOpen] = useState(false);
   const [rows, setRows] = useState<Array<{
@@ -249,8 +250,8 @@ export default function IssuesPage() {
   }, [tempIssues, debouncedSearchIssuedTo, debouncedSearchStatus, getDisplayStatus]);
 
   const handlePrint = useCallback((issueId: number) => {
-    printIssue(issueId);
-  }, []);
+    router.push(`/dashboard/print-editor?type=issue&id=${issueId}`);
+  }, [router]);
 
   const handlePrintTempIssue = useCallback((tempIssueId: number) => {
     printTempIssue(tempIssueId);

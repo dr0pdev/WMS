@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,6 @@ import { createClient } from "@/lib/supabase/client";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { AddReceiptModal } from "@/components/add-receipt-modal";
 import { EditReceiptModal } from "@/components/edit-receipt-modal";
-import { printReceipt } from "@/components/receipt-print-modal";
 import { ValidateReversalModal } from "@/components/validate-reversal-modal";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
@@ -32,6 +32,7 @@ type ReceiptHeaderRow = {
 };
 
 export default function ReceiptsPage() {
+  const router = useRouter();
   const [receipts, setReceipts] = useState<ReceiptHeaderRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -64,8 +65,8 @@ export default function ReceiptsPage() {
   const debouncedSearchPoNumber = useDebounce(searchPoNumber, 300);
 
   const handlePrint = useCallback((receiptId: number) => {
-    printReceipt(receiptId);
-  }, []);
+    router.push(`/dashboard/print-editor?type=receipt&id=${receiptId}`);
+  }, [router]);
 
   const handleCopyReceipt = useCallback(async (receiptId: number) => {
     try {

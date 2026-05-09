@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ArrowUpDown, ChevronLeft, ChevronRight, Pencil, Trash2, Copy, ClipboardCopy } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ChevronRight, Pencil, Trash2, Copy, ClipboardCopy, Move } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,6 +32,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { EditItemModal } from "@/components/edit-item-modal";
 import { DuplicateItemModal } from "@/components/duplicate-item-modal";
+import { MoveItemModal } from "@/components/move-item-modal";
 import { toast } from "sonner";
 
 type Item = {
@@ -69,6 +70,8 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
   const [editItem, setEditItem] = useState<Item | null>(null);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [duplicateItem, setDuplicateItem] = useState<Item | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveItem, setMoveItem] = useState<Item | null>(null);
   const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
 
   // Reset pagination to first page when filters change
@@ -492,6 +495,25 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
                       Duplicate to Another Project
                     </DropdownMenuItem>
                     <DropdownMenuItem 
+                      onClick={() => {
+                        const item = row.original as Item;
+                        if (!item.project_code) {
+                          toast.error("Cannot transfer an item with no project assigned");
+                          return;
+                        }
+                        if (item.quantity <= 0) {
+                          toast.error("Cannot transfer an item with zero quantity");
+                          return;
+                        }
+                        setMoveItem(item);
+                        setMoveOpen(true);
+                      }}
+                      className="text-blue-600 focus:text-blue-700"
+                    >
+                      <Move className="mr-2 h-4 w-4" />
+                      Transfer to Project
+                    </DropdownMenuItem>
+                    <DropdownMenuItem 
                       onClick={() => handleDeleteItem(row.original as Item)} 
                       className="text-red-600 focus:text-red-700"
                       disabled={deleteLoading === row.original.part_number}
@@ -610,6 +632,28 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           item_location: duplicateItem.item_location ?? null,
           project_code: duplicateItem.project_code ?? null,
         } : null}
+      />
+
+      {/* Move Item Modal */}
+      <MoveItemModal
+        open={moveOpen}
+        onClose={() => {
+          setMoveOpen(false);
+          setMoveItem(null);
+        }}
+        item={moveItem ? {
+          part_number: moveItem.part_number,
+          description: moveItem.description,
+          uom: moveItem.uom,
+          quantity: moveItem.quantity,
+          item_groups: moveItem.item_groups,
+        } : null}
+        currentProjectCode={moveItem?.project_code || ""}
+        onItemMoved={() => {
+          setMoveOpen(false);
+          setMoveItem(null);
+          onItemUpdated?.();
+        }}
       />
     </div>
   );

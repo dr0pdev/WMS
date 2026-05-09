@@ -328,11 +328,17 @@ type ItemPendingReportData = {
   };
 };
 
-export function PrintEditor() {
-  const [documentType, setDocumentType] = useState<DocumentType>("receipt");
-  const [recordId, setRecordId] = useState<string>("");
+type PrintEditorProps = {
+  initialType?: DocumentType;
+  initialId?: string;
+};
+
+export function PrintEditor({ initialType, initialId }: PrintEditorProps = {}) {
+  const [documentType, setDocumentType] = useState<DocumentType>(initialType || "receipt");
+  const [recordId, setRecordId] = useState<string>(initialId || "");
   const [loading, setLoading] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
 
   // Receipt state
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
@@ -433,9 +439,43 @@ export function PrintEditor() {
     };
 
     loadOptions();
-    setRecordId("");
-    setDataLoaded(false);
-  }, [documentType]);
+    if (!initialType || initialFetchDone) {
+      setRecordId("");
+      setDataLoaded(false);
+    }
+  }, [documentType, initialType, initialFetchDone]);
+
+  // Auto-fetch when navigated with initial params
+  useEffect(() => {
+    if (initialType && initialId && !initialFetchDone) {
+      setInitialFetchDone(true);
+      setDocumentType(initialType);
+      setRecordId(initialId);
+
+      const autoFetch = async () => {
+        setLoading(true);
+        try {
+          const supabase = await createClient();
+          if (initialType === "receipt") {
+            await fetchReceiptData(Number(initialId), supabase);
+          } else if (initialType === "issue") {
+            await fetchIssueData(Number(initialId), supabase);
+          } else if (initialType === "temp_issue") {
+            await fetchTempIssueData(Number(initialId), supabase);
+          }
+          setDataLoaded(true);
+          toast.success("Record loaded successfully");
+        } catch (error) {
+          console.error("Error fetching record:", error);
+          toast.error("Failed to fetch record: " + (error instanceof Error ? error.message : "Unknown error"));
+        } finally {
+          setLoading(false);
+        }
+      };
+      autoFetch();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialType, initialId]);
 
   const fetchRecord = async () => {
     if (documentType === "daily_in_out") {
