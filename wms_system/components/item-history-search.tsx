@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
-import { Search, X, Package, ArrowRight, Loader2 } from "lucide-react";
+import { Search, X, Package, ArrowRight, Loader2, ArrowLeftRight } from "lucide-react";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { ReceiptViewModal } from "@/components/receipt-view-modal";
 import { IssueDetailModal } from "@/components/issue-detail-modal";
@@ -44,6 +44,7 @@ type ReceiptRecord = {
   receipt_date: string;
   po_number: string | null;
   igp_number: string | null;
+  po_type: string | null;
   quantity: number;
   vendor_name: string | null;
   project_code: string | null;
@@ -55,6 +56,7 @@ type IssueRecord = {
   issue_date: string;
   ogp_number: string | null;
   dc_number: string | null;
+  notes: string | null;
   quantity: number;
   project_code: string | null;
   project_name: string | null;
@@ -73,6 +75,8 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
   const [totalQuantity, setTotalQuantity] = useState(0);
   const [selectedItem, setSelectedItem] = useState<SearchResult | null>(null);
 
+  const [showTransfers, setShowTransfers] = useState(false);
+
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [selectedReceiptId, setSelectedReceiptId] = useState<number | null>(null);
   const [issueModalOpen, setIssueModalOpen] = useState(false);
@@ -87,6 +91,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
       setIssues([]);
       setSelectedItem(null);
       setTotalQuantity(0);
+      setShowTransfers(false);
       return;
     }
   }, [open]);
@@ -165,6 +170,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
     setHistoryLoading(true);
     setReceipts([]);
     setIssues([]);
+    setShowTransfers(false);
 
     try {
       const supabase = await createClient();
@@ -194,6 +200,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
               created_at,
               po_number,
               igp_number,
+              po_type,
               project_code,
               vendors:vendors ( vendor_name ),
               projects:projects!project_code ( project_name )
@@ -211,6 +218,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
               issue_date,
               ogp_number,
               dc_number,
+              notes,
               project_code,
               projects:projects ( project_name )
             )
@@ -229,6 +237,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
             receipt_date: (rh?.created_at as string) || "",
             po_number: (rh?.po_number as string) || null,
             igp_number: (rh?.igp_number as string) || null,
+            po_type: (rh?.po_type as string) || null,
             quantity: (r.quantity as number) || 0,
             vendor_name: vendor?.vendor_name || null,
             project_code: (rh?.project_code as string) || null,
@@ -246,6 +255,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
             issue_date: (ih?.issue_date as string) || "",
             ogp_number: (ih?.ogp_number as string) || null,
             dc_number: (ih?.dc_number as string) || null,
+            notes: (ih?.notes as string) || null,
             quantity: (i.quantity as number) || 0,
             project_code: (ih?.project_code as string) || null,
             project_name: proj?.project_name || null,
@@ -258,6 +268,16 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
       setHistoryLoading(false);
     }
   };
+
+  const filteredReceipts = useMemo(
+    () => showTransfers ? receipts : receipts.filter(r => r.po_type !== "TRANSFER"),
+    [receipts, showTransfers]
+  );
+
+  const filteredIssues = useMemo(
+    () => showTransfers ? issues : issues.filter(i => !i.notes?.startsWith("Transfer to Project")),
+    [issues, showTransfers]
+  );
 
   if (!open) return null;
 
@@ -367,25 +387,35 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
                         </div>
 
                         <Tabs defaultValue="all">
-                          <TabsList>
-                            <TabsTrigger value="all">
-                              All ({receipts.length + issues.length})
-                            </TabsTrigger>
-                            <TabsTrigger value="receipts">
-                              Receipts ({receipts.length})
-                            </TabsTrigger>
-                            <TabsTrigger value="issues">
-                              Issues ({issues.length})
-                            </TabsTrigger>
-                            <TabsTrigger value="timeline">
-                              Timeline
-                            </TabsTrigger>
-                          </TabsList>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <TabsList>
+                              <TabsTrigger value="all">
+                                All ({filteredReceipts.length + filteredIssues.length})
+                              </TabsTrigger>
+                              <TabsTrigger value="receipts">
+                                Receipts ({filteredReceipts.length})
+                              </TabsTrigger>
+                              <TabsTrigger value="issues">
+                                Issues ({filteredIssues.length})
+                              </TabsTrigger>
+                              <TabsTrigger value="timeline">
+                                Timeline
+                              </TabsTrigger>
+                            </TabsList>
+                            <Button
+                              variant={showTransfers ? "secondary" : "outline"}
+                              size="sm"
+                              onClick={() => setShowTransfers(v => !v)}
+                            >
+                              <ArrowLeftRight className="h-3.5 w-3.5 mr-1.5" />
+                              {showTransfers ? "Hide Transfers" : "Show Transfers"}
+                            </Button>
+                          </div>
 
                           <TabsContent value="all" className="mt-3">
                             <HistoryList
-                              receipts={receipts}
-                              issues={issues}
+                              receipts={filteredReceipts}
+                              issues={filteredIssues}
                               onReceiptClick={(id) => { setSelectedReceiptId(id); setReceiptModalOpen(true); }}
                               onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
                             />
@@ -393,22 +423,22 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
 
                           <TabsContent value="receipts" className="mt-3">
                             <ReceiptTable
-                              receipts={receipts}
+                              receipts={filteredReceipts}
                               onReceiptClick={(id) => { setSelectedReceiptId(id); setReceiptModalOpen(true); }}
                             />
                           </TabsContent>
 
                           <TabsContent value="issues" className="mt-3">
                             <IssueTable
-                              issues={issues}
+                              issues={filteredIssues}
                               onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
                             />
                           </TabsContent>
 
                           <TabsContent value="timeline" className="mt-3">
                             <QuantityTimeline
-                              receipts={receipts}
-                              issues={issues}
+                              receipts={filteredReceipts}
+                              issues={filteredIssues}
                               currentQuantity={totalQuantity}
                             />
                           </TabsContent>
