@@ -201,6 +201,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
               po_number,
               igp_number,
               po_type,
+              reversed,
               project_code,
               vendors:vendors ( vendor_name ),
               projects:projects!project_code ( project_name )
@@ -219,6 +220,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
               ogp_number,
               dc_number,
               notes,
+              is_reversed,
               project_code,
               projects:projects ( project_name )
             )
@@ -228,39 +230,49 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
       ]);
 
       if (receiptRes.data) {
-        setReceipts(receiptRes.data.map((r: Record<string, unknown>) => {
-          const rh = Array.isArray(r.receipt_headers) ? (r.receipt_headers as Record<string, unknown>[])[0] : r.receipt_headers as Record<string, unknown> | null;
-          const vendor = rh ? (Array.isArray(rh.vendors) ? (rh.vendors as { vendor_name: string }[])[0] : rh.vendors as { vendor_name: string } | null) : null;
-          const proj = rh ? (Array.isArray(rh.projects) ? (rh.projects as { project_name: string }[])[0] : rh.projects as { project_name: string } | null) : null;
-          return {
-            receipt_id: r.receipt_id as number,
-            receipt_date: (rh?.created_at as string) || "",
-            po_number: (rh?.po_number as string) || null,
-            igp_number: (rh?.igp_number as string) || null,
-            po_type: (rh?.po_type as string) || null,
-            quantity: (r.quantity as number) || 0,
-            vendor_name: vendor?.vendor_name || null,
-            project_code: (rh?.project_code as string) || null,
-            project_name: proj?.project_name || null,
-          };
-        }));
+        setReceipts(receiptRes.data
+          .filter((r: Record<string, unknown>) => {
+            const rh = Array.isArray(r.receipt_headers) ? (r.receipt_headers as Record<string, unknown>[])[0] : r.receipt_headers as Record<string, unknown> | null;
+            return rh?.reversed !== true;
+          })
+          .map((r: Record<string, unknown>) => {
+            const rh = Array.isArray(r.receipt_headers) ? (r.receipt_headers as Record<string, unknown>[])[0] : r.receipt_headers as Record<string, unknown> | null;
+            const vendor = rh ? (Array.isArray(rh.vendors) ? (rh.vendors as { vendor_name: string }[])[0] : rh.vendors as { vendor_name: string } | null) : null;
+            const proj = rh ? (Array.isArray(rh.projects) ? (rh.projects as { project_name: string }[])[0] : rh.projects as { project_name: string } | null) : null;
+            return {
+              receipt_id: r.receipt_id as number,
+              receipt_date: (rh?.created_at as string) || "",
+              po_number: (rh?.po_number as string) || null,
+              igp_number: (rh?.igp_number as string) || null,
+              po_type: (rh?.po_type as string) || null,
+              quantity: (r.quantity as number) || 0,
+              vendor_name: vendor?.vendor_name || null,
+              project_code: (rh?.project_code as string) || null,
+              project_name: proj?.project_name || null,
+            };
+          }));
       }
 
       if (issueRes.data) {
-        setIssues(issueRes.data.map((i: Record<string, unknown>) => {
-          const ih = Array.isArray(i.issues_headers) ? (i.issues_headers as Record<string, unknown>[])[0] : i.issues_headers as Record<string, unknown> | null;
-          const proj = ih ? (Array.isArray(ih.projects) ? (ih.projects as { project_name: string }[])[0] : ih.projects as { project_name: string } | null) : null;
-          return {
-            issue_id: i.issue_id as number,
-            issue_date: (ih?.issue_date as string) || "",
-            ogp_number: (ih?.ogp_number as string) || null,
-            dc_number: (ih?.dc_number as string) || null,
-            notes: (ih?.notes as string) || null,
-            quantity: (i.quantity as number) || 0,
-            project_code: (ih?.project_code as string) || null,
-            project_name: proj?.project_name || null,
-          };
-        }));
+        setIssues(issueRes.data
+          .filter((i: Record<string, unknown>) => {
+            const ih = Array.isArray(i.issues_headers) ? (i.issues_headers as Record<string, unknown>[])[0] : i.issues_headers as Record<string, unknown> | null;
+            return ih?.is_reversed !== true;
+          })
+          .map((i: Record<string, unknown>) => {
+            const ih = Array.isArray(i.issues_headers) ? (i.issues_headers as Record<string, unknown>[])[0] : i.issues_headers as Record<string, unknown> | null;
+            const proj = ih ? (Array.isArray(ih.projects) ? (ih.projects as { project_name: string }[])[0] : ih.projects as { project_name: string } | null) : null;
+            return {
+              issue_id: i.issue_id as number,
+              issue_date: (ih?.issue_date as string) || "",
+              ogp_number: (ih?.ogp_number as string) || null,
+              dc_number: (ih?.dc_number as string) || null,
+              notes: (ih?.notes as string) || null,
+              quantity: (i.quantity as number) || 0,
+              project_code: (ih?.project_code as string) || null,
+              project_name: proj?.project_name || null,
+            };
+          }));
       }
     } catch {
       // silently fail
