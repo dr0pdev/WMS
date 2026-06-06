@@ -34,6 +34,7 @@ type Item = {
   quantity: number;
   project_code?: string | null;
   item_location?: string | null;
+  temp_issued?: number;
   item_groups: {
     name: string;
   } | null;
@@ -152,7 +153,51 @@ export default function ItemsPage() {
         }
       }
 
-      setItems(allItems);
+      // Aggregate outstanding temporarily-issued quantities per part_number + project_code.
+      // Outstanding = sum(quantity - returned_quantity), which excludes fully returned
+      // lines and accounts for partial returns without needing the header status.
+      const tempIssuedByKey = new Map<string, number>();
+      let tempFrom = 0;
+      let tempHasMore = true;
+      while (tempHasMore) {
+        const { data: tempLines, error: tempError } = await supabase
+          .from("temp_issues_lines")
+          .select("part_number, project_code, quantity, returned_quantity")
+          .range(tempFrom, tempFrom + batchSize - 1);
+
+        if (tempError) {
+          throw tempError;
+        }
+
+        if (tempLines && tempLines.length > 0) {
+          for (const line of tempLines as Array<{
+            part_number: string | null;
+            project_code: number | string | null;
+            quantity: number | null;
+            returned_quantity: number | null;
+          }>) {
+            if (!line.part_number || line.project_code == null) continue;
+            const outstanding = (line.quantity ?? 0) - (line.returned_quantity ?? 0);
+            if (outstanding <= 0) continue;
+            const key = `${line.part_number}||${line.project_code}`;
+            tempIssuedByKey.set(key, (tempIssuedByKey.get(key) ?? 0) + outstanding);
+          }
+          tempHasMore = tempLines.length === batchSize;
+          tempFrom += batchSize;
+        } else {
+          tempHasMore = false;
+        }
+      }
+
+      const itemsWithTempIssued = allItems.map((item) => ({
+        ...item,
+        temp_issued:
+          item.project_code != null
+            ? tempIssuedByKey.get(`${item.part_number}||${item.project_code}`) ?? 0
+            : 0,
+      }));
+
+      setItems(itemsWithTempIssued);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load items");
     } finally {

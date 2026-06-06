@@ -44,6 +44,7 @@ type Item = {
   project_code?: string | null;
   item_group_id?: number | null;
   item_location?: string | null;
+  temp_issued?: number;
   item_groups: {
     name: string;
   } | null;
@@ -183,6 +184,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
         "item_location",
         "project_code",
         "quantity",
+        "temp_issued",
       ];
       const csvRows = [header.join(",")];
       rows.forEach((r) => {
@@ -196,6 +198,7 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
           item.item_location ?? "",
           item.project_code ?? "",
           String(item.quantity),
+          String(item.temp_issued ?? 0),
         ];
         const escaped = values.map((v) => {
           const s = String(v ?? "");
@@ -359,6 +362,34 @@ export function ItemsTable({ data, loading, onItemUpdated }: ItemsTableProps) {
         cell: ({ row }) => {
           const quantity = row.getValue("quantity") as number;
           return <div className="text-right">{quantity}</div>;
+        },
+      },
+      {
+        accessorKey: "temp_issued",
+        accessorFn: (row) => row.temp_issued ?? 0,
+        header: ({ column }) => {
+          return (
+            <Button
+              variant="ghost"
+              onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+              className="h-auto p-0 font-medium"
+            >
+              Temp. Issued
+              <ArrowUpDown className="ml-2 h-4 w-4" />
+            </Button>
+          );
+        },
+        cell: ({ row }) => {
+          const tempIssued = (row.getValue("temp_issued") as number) ?? 0;
+          return (
+            <div className="text-right">
+              {tempIssued > 0 ? (
+                <span className="font-medium text-amber-600">{tempIssued}</span>
+              ) : (
+                <span className="text-muted-foreground">0</span>
+              )}
+            </div>
+          );
         },
       },
     ],
