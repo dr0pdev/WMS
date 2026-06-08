@@ -107,22 +107,24 @@ export function AddTemporaryIssueModal({ open, onClose, onIssueAdded }: AddTempo
       try {
         setLoadingItems(true);
         const supabase = await createClient();
-        const { data, error } = await supabase
-          .from("items")
-          .select("part_number, description, uom, quantity, project_code")
-          .eq("project_code", Number(projectCode))
-          .gt("quantity", 0)
-          .order("part_number", { ascending: true });
-        if (error) throw error;
-        
-        const itemsData = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null; project_code: number | null }> || []).map((r) => ({
-          part_number: r.part_number,
-          description: r.description ?? null,
-          uom: r.uom ?? null,
-          quantity: r.quantity ?? null,
-        }));
-        
-        setItems(itemsData);
+        const PAGE = 1000;
+        let offset = 0;
+        const all: Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null }> = [];
+        while (true) {
+          const { data, error } = await supabase
+            .from("items")
+            .select("part_number, description, uom, quantity")
+            .eq("project_code", Number(projectCode))
+            .gt("quantity", 0)
+            .order("part_number", { ascending: true })
+            .range(offset, offset + PAGE - 1);
+          if (error) throw error;
+          const rows = (data as Array<{ part_number: string; description: string | null; uom: string | null; quantity: number | null }>) || [];
+          all.push(...rows);
+          if (rows.length < PAGE) break;
+          offset += PAGE;
+        }
+        setItems(all);
       } catch (e: unknown) {
         setError(e instanceof Error ? e.message : "Failed to load items");
       } finally {
