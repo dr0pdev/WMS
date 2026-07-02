@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
+import { logFieldChange } from "@/lib/utils/auditLogger";
 import { toast } from "sonner";
 
 type EditItemModalProps = {
@@ -224,6 +225,23 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                       setGeneralError(error.message || "Failed to update item");
                     }
                     return;
+                  }
+
+                  // Direct quantity edits bypass the receipt/issue flow entirely, so they
+                  // wouldn't otherwise appear anywhere in the audit trail or item history.
+                  // Log it explicitly whenever the quantity actually changed.
+                  const newQuantity = Number(values.quantity);
+                  const oldQuantity = item.quantity;
+                  if (item.id && newQuantity !== oldQuantity) {
+                    await logFieldChange({
+                      document_type: "ITEM",
+                      document_id: item.id,
+                      change_type: "HEADER",
+                      field_name: "quantity",
+                      old_value: String(oldQuantity),
+                      new_value: String(newQuantity),
+                      notes: "Manual quantity adjustment via Edit Item (no receipt/issue)",
+                    });
                   }
 
                   toast.success("Item updated successfully");

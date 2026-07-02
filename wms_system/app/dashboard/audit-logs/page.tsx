@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 type AuditLogEntry = {
   audit_id: number;
-  document_type: 'RECEIPT' | 'ISSUE';
+  document_type: 'RECEIPT' | 'ISSUE' | 'ITEM';
   document_id: number;
   change_type: 'HEADER' | 'LINE_ADD' | 'LINE_UPDATE' | 'LINE_DELETE';
   line_id: number | null;
@@ -131,7 +131,9 @@ export default function AuditLogsPage() {
   };
 
   const getDocumentTypeColor = (docType: string): string => {
-    return docType === 'RECEIPT' ? 'text-blue-600' : 'text-green-600';
+    if (docType === 'RECEIPT') return 'text-blue-600';
+    if (docType === 'ISSUE') return 'text-green-600';
+    return 'text-purple-600';
   };
 
   return (
@@ -140,7 +142,7 @@ export default function AuditLogsPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Audit Logs</h1>
           <p className="text-muted-foreground">
-            View all changes made to receipts and issues
+            View all changes made to receipts, issues, and direct item adjustments
           </p>
         </div>
         <Button onClick={fetchLogs} variant="outline">
@@ -175,6 +177,7 @@ export default function AuditLogsPage() {
                   <SelectItem value="all">All Documents</SelectItem>
                   <SelectItem value="RECEIPT">Receipts</SelectItem>
                   <SelectItem value="ISSUE">Issues</SelectItem>
+                  <SelectItem value="ITEM">Items</SelectItem>
                 </SelectContent>
               </Select>
 

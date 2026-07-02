@@ -5,7 +5,7 @@
 
 import { createClient } from "@/lib/supabase/client";
 
-export type DocumentType = 'RECEIPT' | 'ISSUE';
+export type DocumentType = 'RECEIPT' | 'ISSUE' | 'ITEM';
 export type ChangeType = 'HEADER' | 'LINE_ADD' | 'LINE_UPDATE' | 'LINE_DELETE';
 
 export interface AuditLogEntry {

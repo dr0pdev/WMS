@@ -62,6 +62,15 @@ type IssueRecord = {
   project_name: string | null;
 };
 
+type AdjustmentRecord = {
+  audit_id: number;
+  changed_at: string;
+  old_value: string | null;
+  new_value: string | null;
+  changed_by: string | null;
+  notes: string | null;
+};
+
 export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedQuery = useDebounce(searchQuery, 300);
@@ -71,6 +80,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
   const [selectedPartNumber, setSelectedPartNumber] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [issues, setIssues] = useState<IssueRecord[]>([]);
+  const [adjustments, setAdjustments] = useState<AdjustmentRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [totalQuantity, setTotalQuantity] = useState(0);
   const [selectedItem, setSelectedItem] = useState<SearchResult | null>(null);
@@ -89,6 +99,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
       setSelectedPartNumber(null);
       setReceipts([]);
       setIssues([]);
+      setAdjustments([]);
       setSelectedItem(null);
       setTotalQuantity(0);
       setShowTransfers(false);
@@ -170,6 +181,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
     setHistoryLoading(true);
     setReceipts([]);
     setIssues([]);
+    setAdjustments([]);
     setShowTransfers(false);
 
     try {
@@ -189,7 +201,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
         return;
       }
 
-      const [receiptRes, issueRes] = await Promise.all([
+      const [receiptRes, issueRes, adjustmentRes] = await Promise.all([
         supabase
           .from("receipt_lines")
           .select(`
@@ -227,6 +239,13 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
           `)
           .in("item_id", itemIds)
           .order("issue_id", { ascending: false }),
+        supabase
+          .from("receipt_issue_audit_log")
+          .select("audit_id, changed_at, old_value, new_value, changed_by, notes")
+          .eq("document_type", "ITEM")
+          .eq("field_name", "quantity")
+          .in("document_id", itemIds)
+          .order("changed_at", { ascending: false }),
       ]);
 
       if (receiptRes.data) {
@@ -273,6 +292,10 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
               project_name: proj?.project_name || null,
             };
           }));
+      }
+
+      if (adjustmentRes.data) {
+        setAdjustments(adjustmentRes.data as AdjustmentRecord[]);
       }
     } catch {
       // silently fail
@@ -402,13 +425,16 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
                           <div className="flex items-center gap-2 flex-wrap">
                             <TabsList>
                               <TabsTrigger value="all">
-                                All ({filteredReceipts.length + filteredIssues.length})
+                                All ({filteredReceipts.length + filteredIssues.length + adjustments.length})
                               </TabsTrigger>
                               <TabsTrigger value="receipts">
                                 Receipts ({filteredReceipts.length})
                               </TabsTrigger>
                               <TabsTrigger value="issues">
                                 Issues ({filteredIssues.length})
+                              </TabsTrigger>
+                              <TabsTrigger value="adjustments">
+                                Adjustments ({adjustments.length})
                               </TabsTrigger>
                               <TabsTrigger value="timeline">
                                 Timeline
@@ -428,6 +454,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
                             <HistoryList
                               receipts={filteredReceipts}
                               issues={filteredIssues}
+                              adjustments={adjustments}
                               onReceiptClick={(id) => { setSelectedReceiptId(id); setReceiptModalOpen(true); }}
                               onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
                             />
@@ -445,6 +472,10 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
                               issues={filteredIssues}
                               onIssueClick={(id) => { setSelectedIssueId(id); setIssueModalOpen(true); }}
                             />
+                          </TabsContent>
+
+                          <TabsContent value="adjustments" className="mt-3">
+                            <AdjustmentTable adjustments={adjustments} />
                           </TabsContent>
 
                           <TabsContent value="timeline" className="mt-3">
@@ -480,7 +511,7 @@ export function ItemHistorySearch({ open, onClose }: ItemHistorySearchProps) {
 }
 
 type CombinedEntry = {
-  type: "receipt" | "issue";
+  type: "receipt" | "issue" | "adjustment";
   id: number;
   date: string;
   reference: string;
@@ -492,11 +523,13 @@ type CombinedEntry = {
 function HistoryList({
   receipts,
   issues,
+  adjustments,
   onReceiptClick,
   onIssueClick,
 }: {
   receipts: ReceiptRecord[];
   issues: IssueRecord[];
+  adjustments: AdjustmentRecord[];
   onReceiptClick: (id: number) => void;
   onIssueClick: (id: number) => void;
 }) {
@@ -519,6 +552,20 @@ function HistoryList({
       project: i.project_name || i.project_code || "—",
       extra: i.dc_number || "—",
     })),
+    ...adjustments.map((a) => {
+      const oldQty = Number(a.old_value);
+      const newQty = Number(a.new_value);
+      const delta = Number.isFinite(oldQty) && Number.isFinite(newQty) ? newQty - oldQty : 0;
+      return {
+        type: "adjustment" as const,
+        id: a.audit_id,
+        date: a.changed_at,
+        reference: `${a.old_value ?? "—"} → ${a.new_value ?? "—"}`,
+        quantity: delta,
+        project: "—",
+        extra: a.changed_by || "—",
+      };
+    }),
   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   if (combined.length === 0) {
@@ -546,14 +593,15 @@ function HistoryList({
           {combined.map((entry) => (
             <TableRow
               key={`${entry.type}-${entry.id}`}
-              className="cursor-pointer hover:bg-muted/50"
-              onClick={() =>
-                entry.type === "receipt" ? onReceiptClick(entry.id) : onIssueClick(entry.id)
-              }
+              className={entry.type === "adjustment" ? "" : "cursor-pointer hover:bg-muted/50"}
+              onClick={() => {
+                if (entry.type === "receipt") onReceiptClick(entry.id);
+                else if (entry.type === "issue") onIssueClick(entry.id);
+              }}
             >
               <TableCell>
-                <Badge variant={entry.type === "receipt" ? "default" : "secondary"}>
-                  {entry.type === "receipt" ? "IN" : "OUT"}
+                <Badge variant={entry.type === "receipt" ? "default" : entry.type === "issue" ? "secondary" : "outline"}>
+                  {entry.type === "receipt" ? "IN" : entry.type === "issue" ? "OUT" : "ADJ"}
                 </Badge>
               </TableCell>
               <TableCell className="text-sm">
@@ -562,8 +610,22 @@ function HistoryList({
               <TableCell className="font-medium text-sm">{entry.reference}</TableCell>
               <TableCell className="text-sm">{entry.project}</TableCell>
               <TableCell className="text-sm">{entry.extra}</TableCell>
-              <TableCell className={`text-right font-medium text-sm ${entry.type === "receipt" ? "text-green-600" : "text-red-600"}`}>
-                {entry.type === "receipt" ? "+" : "-"}{entry.quantity}
+              <TableCell
+                className={`text-right font-medium text-sm ${
+                  entry.type === "receipt"
+                    ? "text-green-600"
+                    : entry.type === "issue"
+                    ? "text-red-600"
+                    : entry.quantity >= 0
+                    ? "text-green-600"
+                    : "text-red-600"
+                }`}
+              >
+                {entry.type === "receipt"
+                  ? `+${entry.quantity}`
+                  : entry.type === "issue"
+                  ? `-${entry.quantity}`
+                  : `${entry.quantity >= 0 ? "+" : ""}${entry.quantity}`}
               </TableCell>
             </TableRow>
           ))}
@@ -851,6 +913,58 @@ function QuantityTimeline({
           </AreaChart>
         </ResponsiveContainer>
       </div>
+    </div>
+  );
+}
+
+function AdjustmentTable({ adjustments }: { adjustments: AdjustmentRecord[] }) {
+  if (adjustments.length === 0) {
+    return (
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        No direct quantity adjustments found.
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-md border max-h-[400px] overflow-y-auto">
+      <Table>
+        <TableHeader className="sticky top-0 bg-background z-10">
+          <TableRow>
+            <TableHead>Date</TableHead>
+            <TableHead>Old Qty</TableHead>
+            <TableHead>New Qty</TableHead>
+            <TableHead className="text-right">Change</TableHead>
+            <TableHead>Changed By</TableHead>
+            <TableHead>Notes</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {adjustments.map((a) => {
+            const oldQty = Number(a.old_value);
+            const newQty = Number(a.new_value);
+            const delta = Number.isFinite(oldQty) && Number.isFinite(newQty) ? newQty - oldQty : null;
+            return (
+              <TableRow key={a.audit_id}>
+                <TableCell className="text-sm">
+                  {a.changed_at ? new Date(a.changed_at).toLocaleString() : "—"}
+                </TableCell>
+                <TableCell className="text-sm">{a.old_value ?? "—"}</TableCell>
+                <TableCell className="text-sm">{a.new_value ?? "—"}</TableCell>
+                <TableCell
+                  className={`text-right font-medium text-sm ${
+                    delta === null ? "" : delta >= 0 ? "text-green-600" : "text-red-600"
+                  }`}
+                >
+                  {delta === null ? "—" : `${delta >= 0 ? "+" : ""}${delta}`}
+                </TableCell>
+                <TableCell className="text-sm">{a.changed_by || "—"}</TableCell>
+                <TableCell className="text-sm text-muted-foreground">{a.notes || "—"}</TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </div>
   );
 }
