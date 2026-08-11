@@ -25,6 +25,7 @@ export default function IssuesPage() {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
   const [tempIssueOpen, setTempIssueOpen] = useState(false);
+  const [tempPartSearchOpen, setTempPartSearchOpen] = useState(false);
   const [rows, setRows] = useState<Array<{
     issue_id: number;
     issue_date: string;
@@ -84,6 +85,107 @@ export default function IssuesPage() {
   // Debounce temporary issue search inputs
   const debouncedSearchIssuedTo = useDebounce(searchIssuedTo, 300);
   const debouncedSearchStatus = useDebounce(searchStatus, 300);
+
+  // Part number issue history search (temporary issues)
+  const [partNumberSearch, setPartNumberSearch] = useState("");
+  const debouncedPartNumberSearch = useDebounce(partNumberSearch, 300);
+  const [partNumberHistory, setPartNumberHistory] = useState<Array<{
+    temp_issue_line_id: number;
+    temp_issue_id: number;
+    part_number: string;
+    quantity: number;
+    returned_quantity: number | null;
+    issue_time: string;
+    issued_to: string | null;
+    status: string | null;
+    expected_return_date: string | null;
+    actual_return_date: string | null;
+  }>>([]);
+  const [partNumberHistoryLoading, setPartNumberHistoryLoading] = useState(false);
+  const [partNumberHistoryError, setPartNumberHistoryError] = useState<string | null>(null);
+
+  // Fetch item issue history across all temporary issues whenever the part number search changes
+  useEffect(() => {
+    if (!tempPartSearchOpen) return;
+    const query = debouncedPartNumberSearch.trim();
+    if (!query) {
+      setPartNumberHistory([]);
+      setPartNumberHistoryError(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        setPartNumberHistoryLoading(true);
+        setPartNumberHistoryError(null);
+        const supabase = await createClient();
+
+        const { data, error } = await supabase
+          .from("temp_issues_lines")
+          .select(`
+            temp_issue_line_id,
+            temp_issue_id,
+            part_number,
+            quantity,
+            returned_quantity,
+            temp_issues_headers:temp_issues_headers (
+              issue_time,
+              issued_to,
+              status,
+              expected_return_date,
+              actual_return_date
+            )
+          `)
+          .ilike("part_number", `%${query}%`)
+          .order("temp_issue_id", { ascending: false });
+
+        if (error) throw error;
+
+        if (!cancelled) {
+          const mapped = ((data as unknown) as Array<{
+            temp_issue_line_id: number;
+            temp_issue_id: number;
+            part_number: string;
+            quantity: number;
+            returned_quantity: number | null;
+            temp_issues_headers?: {
+              issue_time: string;
+              issued_to: string | null;
+              status: string | null;
+              expected_return_date: string | null;
+              actual_return_date: string | null;
+            } | Array<{
+              issue_time: string;
+              issued_to: string | null;
+              status: string | null;
+              expected_return_date: string | null;
+              actual_return_date: string | null;
+            }> | null;
+          }> || []).map((r) => {
+            const header = Array.isArray(r.temp_issues_headers) ? r.temp_issues_headers[0] : r.temp_issues_headers;
+            return {
+              temp_issue_line_id: r.temp_issue_line_id,
+              temp_issue_id: r.temp_issue_id,
+              part_number: r.part_number,
+              quantity: r.quantity,
+              returned_quantity: r.returned_quantity,
+              issue_time: header?.issue_time || "",
+              issued_to: header?.issued_to ?? null,
+              status: header?.status ?? null,
+              expected_return_date: header?.expected_return_date ?? null,
+              actual_return_date: header?.actual_return_date ?? null,
+            };
+          });
+          setPartNumberHistory(mapped);
+        }
+      } catch (e: unknown) {
+        if (!cancelled) setPartNumberHistoryError(e instanceof Error ? e.message : "Failed to search item history");
+      } finally {
+        if (!cancelled) setPartNumberHistoryLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [debouncedPartNumberSearch, tempPartSearchOpen, refreshKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -699,6 +801,21 @@ export default function IssuesPage() {
                         Print All for Person
                       </Button>
                     )}
+                    <Button
+                      variant={tempPartSearchOpen ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => {
+                        setTempPartSearchOpen((prev) => !prev);
+                        if (tempPartSearchOpen) {
+                          setPartNumberSearch("");
+                          setPartNumberHistory([]);
+                        }
+                      }}
+                      title="Find item issue history by part number"
+                    >
+                      <Search className="h-4 w-4 mr-1" />
+                      Search by Part Number
+                    </Button>
                     {(searchIssuedTo || searchStatus) && (
                       <Button
                         variant="outline"
@@ -712,6 +829,89 @@ export default function IssuesPage() {
                       </Button>
                     )}
                   </div>
+
+                  {tempPartSearchOpen && (
+                    <div className="mb-4 p-4 bg-muted/50 rounded-lg space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Search className="h-4 w-4 text-muted-foreground" />
+                        <Input
+                          placeholder="Enter a part number to see its temporary issue history..."
+                          value={partNumberSearch}
+                          onChange={(e) => setPartNumberSearch(e.target.value)}
+                          className="max-w-sm"
+                          autoFocus
+                        />
+                      </div>
+
+                      {partNumberHistoryError ? (
+                        <div className="rounded-md border p-3 text-sm text-red-600 border-red-200 bg-red-50">
+                          {partNumberHistoryError}
+                        </div>
+                      ) : partNumberHistoryLoading ? (
+                        <div className="py-4 text-sm text-muted-foreground text-center">Searching...</div>
+                      ) : !debouncedPartNumberSearch.trim() ? (
+                        <div className="py-2 text-sm text-muted-foreground">
+                          Type a part number above to see every temporary issue it has appeared on.
+                        </div>
+                      ) : (
+                        <div className="rounded-md border bg-background">
+                          <div className="max-h-[300px] overflow-auto">
+                            <Table>
+                              <TableHeader className="sticky top-0 bg-background z-10">
+                                <TableRow>
+                                  <TableHead>Temp Issue ID</TableHead>
+                                  <TableHead>Part Number</TableHead>
+                                  <TableHead>Issued To</TableHead>
+                                  <TableHead>Issue Time</TableHead>
+                                  <TableHead className="text-right">Qty Issued</TableHead>
+                                  <TableHead className="text-right">Qty Returned</TableHead>
+                                  <TableHead>Status</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {partNumberHistory.length ? (
+                                  partNumberHistory.map((h) => (
+                                    <TableRow
+                                      key={h.temp_issue_line_id}
+                                      className="cursor-pointer hover:bg-muted/50"
+                                      onClick={() => {
+                                        setSelectedTempIssueId(h.temp_issue_id);
+                                        setTempDetailOpen(true);
+                                      }}
+                                    >
+                                      <TableCell className="font-medium">{h.temp_issue_id}</TableCell>
+                                      <TableCell>{h.part_number}</TableCell>
+                                      <TableCell>{h.issued_to || "—"}</TableCell>
+                                      <TableCell>{h.issue_time ? new Date(h.issue_time).toLocaleString() : ""}</TableCell>
+                                      <TableCell className="text-right">{h.quantity}</TableCell>
+                                      <TableCell className="text-right">{h.returned_quantity ?? 0}</TableCell>
+                                      <TableCell>
+                                        {h.status === "RETURNED" ? (
+                                          <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-green-100 text-green-800">
+                                            Returned
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center rounded px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800">
+                                            {h.status || "ISSUED"}
+                                          </span>
+                                        )}
+                                      </TableCell>
+                                    </TableRow>
+                                  ))
+                                ) : (
+                                  <TableRow>
+                                    <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                                      No temporary issues found containing this part number.
+                                    </TableCell>
+                                  </TableRow>
+                                )}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Results count */}
                   <div className="flex items-center justify-between mb-2">
