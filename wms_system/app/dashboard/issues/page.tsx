@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
+import { fetchAllRows } from "@/lib/utils/fetchAllRows";
 
 export default function IssuesPage() {
   const router = useRouter();
@@ -120,26 +121,32 @@ export default function IssuesPage() {
         setPartNumberHistoryError(null);
         const supabase = await createClient();
 
-        const { data, error } = await supabase
-          .from("temp_issues_lines")
-          .select(`
-            temp_issue_line_id,
-            temp_issue_id,
-            part_number,
-            quantity,
-            returned_quantity,
-            temp_issues_headers:temp_issues_headers (
-              issue_time,
-              issued_to,
-              status,
-              expected_return_date,
-              actual_return_date
-            )
-          `)
-          .ilike("part_number", `%${query}%`)
-          .order("temp_issue_id", { ascending: false });
-
-        if (error) throw error;
+        // Load every matching line in batches of 1000. temp_issue_line_id is
+        // the tiebreaker (many lines share one temp_issue_id).
+        const data = await fetchAllRows(
+          (from, to) =>
+            supabase
+              .from("temp_issues_lines")
+              .select(`
+                temp_issue_line_id,
+                temp_issue_id,
+                part_number,
+                quantity,
+                returned_quantity,
+                temp_issues_headers:temp_issues_headers (
+                  issue_time,
+                  issued_to,
+                  status,
+                  expected_return_date,
+                  actual_return_date
+                )
+              `)
+              .ilike("part_number", `%${query}%`)
+              .order("temp_issue_id", { ascending: false })
+              .order("temp_issue_line_id", { ascending: false })
+              .range(from, to),
+          () => cancelled
+        );
 
         if (!cancelled) {
           const mapped = ((data as unknown) as Array<{
@@ -196,28 +203,29 @@ export default function IssuesPage() {
         const supabase = await createClient();
         
         // Query issues_headers with project names
-        const { data, error } = await supabase
-          .from("issues_headers")
-          .select(`
-            issue_id,
-            issue_date,
-            project_code,
-            ogp_number,
-            dc_number,
-            so_number,
-            notes,
-            is_reversed,
-            projects:projects (
-              project_name
-            )
-          `)
-          .order("issue_id", { ascending: false });
-        
-        if (error) {
-          console.error("IssuesHeaders query error:", error);
-          throw error;
-        }
-        console.log("IssuesHeaders data:", data);
+        // Load every issue in batches of 1000 (Supabase's per-request cap).
+        // issue_id is unique, so ordering by it keeps batches consistent.
+        const data = await fetchAllRows(
+          (from, to) =>
+            supabase
+              .from("issues_headers")
+              .select(`
+                issue_id,
+                issue_date,
+                project_code,
+                ogp_number,
+                dc_number,
+                so_number,
+                notes,
+                is_reversed,
+                projects:projects (
+                  project_name
+                )
+              `)
+              .order("issue_id", { ascending: false })
+              .range(from, to),
+          () => cancelled
+        );
         
         if (!cancelled) {
           const mapped = ((data as unknown) as Array<{
@@ -245,7 +253,6 @@ export default function IssuesPage() {
               is_reversed: r.is_reversed ?? false,
             };
           });
-          console.log("Issues mapped data:", mapped);
           setRows(mapped);
         }
       } catch (e: unknown) {
@@ -266,12 +273,18 @@ export default function IssuesPage() {
         setTempIssuesError(null);
         const supabase = await createClient();
         
-        const { data, error } = await supabase
-          .from("temp_issues_headers")
-          .select("*")
-          .order("issue_time", { ascending: false });
-        
-        if (error) throw error;
+        // Load every temporary issue in batches of 1000.
+        // temp_issue_id is the tiebreaker (issue_time isn't unique).
+        const data = await fetchAllRows(
+          (from, to) =>
+            supabase
+              .from("temp_issues_headers")
+              .select("*")
+              .order("issue_time", { ascending: false })
+              .order("temp_issue_id", { ascending: false })
+              .range(from, to),
+          () => cancelled
+        );
         
         if (!cancelled) {
           setTempIssues((data || []) as Array<{

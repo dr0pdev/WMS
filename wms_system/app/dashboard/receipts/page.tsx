@@ -15,6 +15,7 @@ import { EditReceiptModal } from "@/components/edit-receipt-modal";
 import { ValidateReversalModal } from "@/components/validate-reversal-modal";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
+import { fetchAllRows } from "@/lib/utils/fetchAllRows";
 import { Pencil } from "lucide-react";
 
 type ReceiptHeaderRow = {
@@ -158,35 +159,43 @@ export default function ReceiptsPage() {
         setLoading(true);
         setError(null);
         const supabase = await createClient();
-        let query = supabase
-          .from("receipt_headers")
-          .select(`
-            receipt_id,
-            created_at,
-            po_number,
-            po_type,
-            project_code,
-            igp_number,
-            so_number,
-            notes,
-            reversed,
-            vendors:vendors (
-              vendor_name
-            ),
-            projects:projects (
-              project_name
-            )
-          `);
+        // Load every receipt in batches of 1000 (Supabase's per-request cap).
+        // receipt_id is the tiebreaker so batches never repeat or skip rows.
+        const data = await fetchAllRows(
+          (from, to) => {
+            let query = supabase
+              .from("receipt_headers")
+              .select(`
+                receipt_id,
+                created_at,
+                po_number,
+                po_type,
+                project_code,
+                igp_number,
+                so_number,
+                notes,
+                reversed,
+                vendors:vendors (
+                  vendor_name
+                ),
+                projects:projects (
+                  project_name
+                )
+              `);
 
-        if (sortField === "vendor_name") {
-          // Order by vendor name via foreign table
-          query = query.order("vendor_name", { ascending: sortAsc, foreignTable: "vendors" });
-        } else {
-          query = query.order(sortField, { ascending: sortAsc });
-        }
+            if (sortField === "vendor_name") {
+              // Order by vendor name via foreign table
+              query = query.order("vendor_name", { ascending: sortAsc, foreignTable: "vendors" });
+            } else {
+              query = query.order(sortField, { ascending: sortAsc });
+            }
 
-        const { data, error } = await query;
-        if (error) throw error;
+            return query
+              .order("receipt_id", { ascending: sortAsc })
+              .range(from, to);
+          },
+          () => cancelled
+        );
         if (!cancelled) {
           const rows = ((data as unknown) as Array<{
             receipt_id: number;
