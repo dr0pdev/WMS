@@ -126,6 +126,7 @@ export default function ItemsPage() {
             )
           `)
           .order("part_number", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, from + batchSize - 1);
 
         if (error) {
