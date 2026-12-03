@@ -34,10 +34,12 @@ export default function AuditLogsPage() {
   const [filterDocumentType, setFilterDocumentType] = useState<string>("all");
   const [filterChangeType, setFilterChangeType] = useState<string>("all");
   const [filterDocumentId, setFilterDocumentId] = useState("");
+  const [filterReason, setFilterReason] = useState("");
   const [groupByDocument, setGroupByDocument] = useState(false);
   
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
   const debouncedDocumentId = useDebounce(filterDocumentId, 300);
+  const debouncedReason = useDebounce(filterReason, 300);
 
   const fetchLogs = async () => {
     try {
@@ -83,23 +85,32 @@ export default function AuditLogsPage() {
       if (debouncedDocumentId && String(log.document_id) !== debouncedDocumentId) {
         return false;
       }
+
+      // Reason / Notes filter
+      if (debouncedReason) {
+        const reasonLower = debouncedReason.toLowerCase();
+        if (!log.notes?.toLowerCase().includes(reasonLower)) {
+          return false;
+        }
+      }
       
-      // Search query filter (searches in field_name, old_value, new_value, changed_by)
+      // Search query filter (searches in field_name, old_value, new_value, changed_by, notes)
       if (debouncedSearchQuery) {
         const searchLower = debouncedSearchQuery.toLowerCase();
         const matchesField = log.field_name.toLowerCase().includes(searchLower);
         const matchesOldValue = log.old_value?.toLowerCase().includes(searchLower) || false;
         const matchesNewValue = log.new_value?.toLowerCase().includes(searchLower) || false;
         const matchesUser = log.changed_by?.toLowerCase().includes(searchLower) || false;
+        const matchesNotes = log.notes?.toLowerCase().includes(searchLower) || false;
         
-        if (!matchesField && !matchesOldValue && !matchesNewValue && !matchesUser) {
+        if (!matchesField && !matchesOldValue && !matchesNewValue && !matchesUser && !matchesNotes) {
           return false;
         }
       }
       
       return true;
     });
-  }, [logs, filterDocumentType, filterChangeType, debouncedDocumentId, debouncedSearchQuery]);
+  }, [logs, filterDocumentType, filterChangeType, debouncedDocumentId, debouncedReason, debouncedSearchQuery]);
 
   const formatValue = (value: string | null): { display: string; isJson: boolean } => {
     if (value === null || value === undefined) return { display: "—", isJson: false };
@@ -158,13 +169,23 @@ export default function AuditLogsPage() {
         <CardContent>
           {/* Filters */}
           <div className="mb-6 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   placeholder="Search logs..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-10"
+                />
+              </div>
+
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search by reason..."
+                  value={filterReason}
+                  onChange={(e) => setFilterReason(e.target.value)}
                   className="pl-10"
                 />
               </div>
@@ -201,13 +222,14 @@ export default function AuditLogsPage() {
                 type="number"
               />
 
-              {(filterDocumentType !== "all" || filterChangeType !== "all" || filterDocumentId || searchQuery) && (
+              {(filterDocumentType !== "all" || filterChangeType !== "all" || filterDocumentId || filterReason || searchQuery) && (
                 <Button
                   variant="outline"
                   onClick={() => {
                     setFilterDocumentType("all");
                     setFilterChangeType("all");
                     setFilterDocumentId("");
+                    setFilterReason("");
                     setSearchQuery("");
                   }}
                 >
@@ -244,6 +266,7 @@ export default function AuditLogsPage() {
                       <TableHead>Old Value</TableHead>
                       <TableHead>New Value</TableHead>
                       <TableHead>Changed By</TableHead>
+                      <TableHead>Reason / Notes</TableHead>
                       <TableHead>Line ID</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -328,6 +351,15 @@ export default function AuditLogsPage() {
                             )}
                           </TableCell>
                           <TableCell>
+                            {log.notes ? (
+                              <div className="max-w-xs text-sm text-muted-foreground whitespace-pre-wrap break-words">
+                                {log.notes}
+                              </div>
+                            ) : (
+                              <span className="text-sm text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
                             {log.line_id ? (
                               <span className="text-sm font-mono">{log.line_id}</span>
                             ) : (
@@ -338,7 +370,7 @@ export default function AuditLogsPage() {
                       ))
                     ) : (
                       <TableRow>
-                        <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
                           {logs.length === 0
                             ? "No audit logs found."
                             : "No logs match your filters."}

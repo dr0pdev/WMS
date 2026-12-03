@@ -383,6 +383,7 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                   dc_number: originalHeader.dc_number || "",
                   so_number: originalHeader.so_number || "",
                   notes: originalHeader.notes || "",
+                  auditNotes: "",
                   lines: originalLines.map(l => ({
                     issue_line_id: l.issue_line_id,
                     item_id: l.item_id?.toString() || "",
@@ -427,7 +428,9 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                       notes: originalHeader.notes,
                     };
                     
-                    await logObjectChanges('ISSUE', issueId, 'HEADER', originalHeaderObj, headerUpdate);
+                    const editReason = values.auditNotes.trim() || undefined;
+                    
+                    await logObjectChanges('ISSUE', issueId, 'HEADER', originalHeaderObj, headerUpdate, undefined, editReason);
                     
                     // Update header
                     const { error: headerError } = await supabase
@@ -452,6 +455,7 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                           field_name: 'line',
                           old_value: JSON.stringify({ item_id: line.item_id, quantity: line.quantity }),
                           new_value: null,
+                          notes: editReason ?? null,
                         });
                         
                         // Increment item quantity (reverse issue effect)
@@ -500,7 +504,8 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                             'LINE_UPDATE',
                             { item_id: originalLine.item_id, quantity: originalLine.quantity },
                             { item_id: itemId, quantity: quantity },
-                            lineId
+                            lineId,
+                            editReason
                           );
                           
                           // Adjust item quantities
@@ -619,6 +624,7 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                           field_name: 'line',
                           old_value: null,
                           new_value: JSON.stringify({ item_id: itemId, quantity }),
+                          notes: editReason ?? null,
                         });
                       }
                     }
@@ -742,6 +748,18 @@ export function EditIssueModal({ open, onClose, issueId, onIssueUpdated }: EditI
                           </TableBody>
                         </Table>
                       </div>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      <Label htmlFor="auditNotes">Reason / Notes for Edit (Optional)</Label>
+                      <Field
+                        id="auditNotes"
+                        name="auditNotes"
+                        as="textarea"
+                        rows={2}
+                        placeholder="Explain why this issue is being edited (recorded in Audit Logs)..."
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm min-h-[60px]"
+                      />
                     </div>
                     
                     <div className="flex items-center gap-3">

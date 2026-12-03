@@ -14,6 +14,7 @@ import { Package, History } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { parseCSVChunked } from "@/lib/utils/csvParser";
+import { logFieldChanges } from "@/lib/utils/auditLogger";
 
 // Code splitting: Lazy load heavy modals
 const AddItemModal = dynamic(() => import("@/components/add-item-modal").then(mod => ({ default: mod.AddItemModal })), {
@@ -77,6 +78,7 @@ export default function ItemsPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [quantityEdits, setQuantityEdits] = useState<Record<number, string>>({});
+  const [bulkQuantityReason, setBulkQuantityReason] = useState("");
   // CSV Import state (Bulk Manage → Add Items tab)
   const [csvError, setCsvError] = useState<string | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
@@ -611,7 +613,13 @@ export default function ItemsPage() {
                           </Button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-end">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                        <Input
+                          placeholder="Reason / notes for quantity changes (optional)..."
+                          value={bulkQuantityReason}
+                          onChange={(e) => setBulkQuantityReason(e.target.value)}
+                          className="sm:max-w-md"
+                        />
                         <Button
                           disabled={bulkBusy}
                           onClick={async () => {
@@ -643,9 +651,9 @@ export default function ItemsPage() {
                                     return null;
                                   }
                                   
-                                  return { id: t.id, quantity: newQty };
+                                  return { id: t.id, oldQuantity: currentQty, quantity: newQty };
                                 })
-                                .filter((u): u is { id: number; quantity: number } => u !== null);
+                                .filter((u): u is { id: number; oldQuantity: number; quantity: number } => u !== null);
                               
                               // Check for validation errors
                               if (validationErrors.length > 0) {
@@ -685,7 +693,23 @@ export default function ItemsPage() {
                                   throw errors[0].error;
                                 }
                               }
+
+                              // Log manual bulk quantity adjustments to audit log
+                              const reasonNote = bulkQuantityReason.trim() || "Manual quantity adjustment via Bulk Manage";
+                              await logFieldChanges(
+                                updates.map((u) => ({
+                                  document_type: "ITEM",
+                                  document_id: u.id,
+                                  change_type: "HEADER",
+                                  field_name: "quantity",
+                                  old_value: String(u.oldQuantity),
+                                  new_value: String(u.quantity),
+                                  notes: reasonNote,
+                                }))
+                              );
                               
+                              setBulkQuantityReason("");
+                              setQuantityEdits({});
                               await fetchItems();
                               toast.success(`Quantities updated for ${updates.length} item(s)`);
                             } catch (e: unknown) {

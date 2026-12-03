@@ -119,6 +119,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                 itemGroupId: item.item_group_id ?? "",
                 projectCode: item.project_code ?? "",
                 itemLocation: item.item_location ?? "",
+                auditNotes: "",
               }}
               validate={(values) => {
                 const errors: Record<string, string> = {};
@@ -233,6 +234,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                   const newQuantity = Number(values.quantity);
                   const oldQuantity = item.quantity;
                   if (item.id && newQuantity !== oldQuantity) {
+                    const customReason = values.auditNotes.trim();
                     await logFieldChange({
                       document_type: "ITEM",
                       document_id: item.id,
@@ -240,7 +242,7 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                       field_name: "quantity",
                       old_value: String(oldQuantity),
                       new_value: String(newQuantity),
-                      notes: "Manual quantity adjustment via Edit Item (no receipt/issue)",
+                      notes: customReason || "Manual quantity adjustment via Edit Item (no receipt/issue)",
                     });
                   }
 
@@ -356,6 +358,21 @@ export function EditItemModal({ open, onClose, onItemUpdated, item }: EditItemMo
                         </span>
                       </div>
                     </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="auditNotes">Reason / Notes for Edit (Optional)</Label>
+                    <Field
+                      id="auditNotes"
+                      name="auditNotes"
+                      as="textarea"
+                      rows={2}
+                      placeholder="e.g. Physical stock count correction, damaged item write-off..."
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Recorded in Audit Logs &amp; Item History when quantity is modified.
+                    </p>
                   </div>
 
                   <div className="flex items-center gap-3">

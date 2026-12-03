@@ -169,6 +169,7 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                   igp_number: originalHeader.igp_number || "",
                   so_number: originalHeader.so_number || "",
                   notes: originalHeader.notes || "",
+                  auditNotes: "",
                   lines: originalLines.map(l => ({
                     receipt_line_id: l.receipt_line_id,
                     item_id: l.item_id?.toString() || "",
@@ -215,7 +216,9 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                       notes: originalHeader.notes,
                     };
                     
-                    await logObjectChanges('RECEIPT', receiptId, 'HEADER', originalHeaderObj, headerUpdate);
+                    const editReason = values.auditNotes.trim() || undefined;
+                    
+                    await logObjectChanges('RECEIPT', receiptId, 'HEADER', originalHeaderObj, headerUpdate, undefined, editReason);
                     
                     // Update header
                     const { error: headerError } = await supabase
@@ -240,6 +243,7 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                           field_name: 'line',
                           old_value: JSON.stringify({ item_id: line.item_id, quantity: line.quantity }),
                           new_value: null,
+                          notes: editReason ?? null,
                         });
                         
                         // Decrement item quantity (reverse receipt effect)
@@ -293,7 +297,8 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                             'LINE_UPDATE',
                             { item_id: originalLine.item_id, quantity: originalLine.quantity },
                             { item_id: itemId, quantity: quantity },
-                            lineId
+                            lineId,
+                            editReason
                           );
                           
                           // Adjust item quantities
@@ -409,6 +414,7 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                           field_name: 'line',
                           old_value: null,
                           new_value: JSON.stringify({ item_id: itemId, quantity }),
+                          notes: editReason ?? null,
                         });
                       }
                     }
@@ -550,6 +556,18 @@ export function EditReceiptModal({ open, onClose, receiptId, onReceiptUpdated }:
                           </TableBody>
                         </Table>
                       </div>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      <Label htmlFor="auditNotes">Reason / Notes for Edit (Optional)</Label>
+                      <Field
+                        id="auditNotes"
+                        name="auditNotes"
+                        as="textarea"
+                        rows={2}
+                        placeholder="Explain why this receipt is being edited (recorded in Audit Logs)..."
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm min-h-[60px]"
+                      />
                     </div>
                     
                     <div className="flex items-center gap-3">
